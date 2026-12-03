@@ -1,9 +1,9 @@
  "use client";
 
 import { useEffect, useState } from "react";
-import { hydrateOpportunities, isOpportunityActive, loadOpportunities } from "./Data/opportunities.js";
-import { loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
-import { hydrateOrganizationReports, loadOrganizationReports, saveOrganizationReports } from "./Data/organizationReports.js";
+import { defaultOpportunities, hydrateOpportunities, isOpportunityActive } from "./Data/opportunities.js";
+import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
+import { hydrateOrganizationReports, saveOrganizationReports } from "./Data/organizationReports.js";
 import CollegePortalLayout from "./components/CollegePortalLayout.jsx";
 
 const today = new Date();
@@ -88,13 +88,17 @@ function CompanyDirectory() {
   const [location, setLocation] = useState("All Locations");
   const [industry, setIndustry] = useState("All Industries");
   const [selectedCompany, setSelectedCompany] = useState(null);
-  const [organizationReports, setOrganizationReports] = useState(loadOrganizationReports);
-  const [opportunities, setOpportunities] = useState(loadOpportunities);
+  const [organizationReports, setOrganizationReports] = useState([]);
+  const [opportunities, setOpportunities] = useState(defaultOpportunities);
+  const [driveRequests, setDriveRequests] = useState([]);
+  const [reporterName, setReporterName] = useState("");
   useEffect(() => {
-    Promise.all([hydrateOpportunities(), hydrateOrganizationReports()])
-      .then(([nextOpportunities, nextReports]) => {
+    setReporterName(loadCollegeReporter());
+    Promise.all([hydrateOpportunities(), hydrateOrganizationReports(), hydrateDriveRequests()])
+      .then(([nextOpportunities, nextReports, nextDriveRequests]) => {
         setOrganizationReports(nextReports);
         setOpportunities(nextOpportunities);
+        setDriveRequests(nextDriveRequests);
       })
       .catch((error) => console.error("Unable to hydrate directory data.", error));
   }, []);
@@ -102,7 +106,6 @@ function CompanyDirectory() {
   const [reportingCompanyId, setReportingCompanyId] = useState(null);
   const [driveRequestCompanyId, setDriveRequestCompanyId] = useState(null);
   const [driveRequestFeedback, setDriveRequestFeedback] = useState("");
-  const reporterName = loadCollegeReporter();
   const hasPendingReport = (companyName) => organizationReports.some((report) =>
     report.organizationName === companyName &&
     report.reportedBy === (reporterName || "College representative") &&
@@ -176,6 +179,7 @@ function CompanyDirectory() {
     };
     const updatedRequests = [...loadDriveRequests(), request];
     saveDriveRequests(updatedRequests);
+    setDriveRequests(updatedRequests);
     setDriveRequestCompanyId(null);
     setDriveRequestFeedback(`Drive request sent for ${selectedCompany.name}. It will be forwarded after admin review.`);
   };
@@ -184,6 +188,23 @@ function CompanyDirectory() {
     <CollegePortalLayout
       title="Discover companies"
       description="Find employers, explore opportunities, and request campus recruitment drives."
+      notifications={driveRequests
+        .filter((request) => !reporterName || request.college === reporterName)
+        .map((request) => ({
+          id: `drive-${request.id}`,
+          title: request.adminStatus === "rejected"
+            ? "Drive request rejected by admin"
+            : request.adminStatus === "pending"
+              ? "Drive request awaiting admin review"
+              : request.status === "accepted"
+                ? "Drive request accepted"
+                : request.status === "rejected"
+                  ? "Drive request declined"
+                  : "Drive request sent",
+          message: `${request.company} · ${request.date}`,
+          tone: request.adminStatus === "rejected" || request.status === "rejected" ? "warning" : "info",
+          to: "/college#drive-requests"
+        }))}
       contentClassName="college-directory-main"
     >
       <div className="directory-page college-directory-content">

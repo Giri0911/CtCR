@@ -1,7 +1,6 @@
  "use client";
 
-import { useState } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "../next-router-compat.jsx";
 import { api } from "../api/client.js";
@@ -16,15 +15,17 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
   const triggerRef = useRef(null);
   const [popoverPosition, setPopoverPosition] = useState(null);
   const storagePrefix = `campusxcompany.${scope}`;
-  const safeNotifications = Array.isArray(notifications) ? notifications.filter(Boolean) : [];
-  const notificationIds = safeNotifications.map((notification, index) =>
-    String(notification.id || `${notification.title || "update"}-${index}`)
+  const safeNotifications = useMemo(
+    () => (Array.isArray(notifications) ? notifications.filter(Boolean) : []),
+    [notifications]
   );
-  const visibleNotifications = safeNotifications.filter((notification, index) =>
-    !dismissedIds.has(notificationIds[index])
-  );
+  const notificationEntries = useMemo(() => safeNotifications.map((notification, index) => ({
+    notification,
+    id: String(notification.id || `${notification.title || "update"}-${index}`)
+  })), [safeNotifications]);
+  const visibleNotifications = notificationEntries.filter(({ id }) => !dismissedIds.has(id));
   const unreadCount = visibleNotifications.filter((notification) =>
-    !readIds.has(notificationIds[safeNotifications.indexOf(notification)])
+    !readIds.has(notification.id)
   ).length;
   const displayedUnreadCount = isHydrated ? unreadCount : 0;
 
@@ -104,8 +105,8 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
 
   const markAllRead = () => {
     const nextReadIds = new Set(readIds);
-    visibleNotifications.forEach((notification) => {
-      nextReadIds.add(notificationIds[safeNotifications.indexOf(notification)]);
+    visibleNotifications.forEach(({ id }) => {
+      nextReadIds.add(id);
     });
     setReadIds(nextReadIds);
     persistIds(`${storagePrefix}.readNotifications`, nextReadIds);
@@ -179,8 +180,7 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
             </div>
           ) : (
             <div className="notification-list">
-              {visibleNotifications.map((notification) => {
-                const id = String(notification.id || `${notification.title || "update"}-${safeNotifications.indexOf(notification)}`);
+              {visibleNotifications.map(({ notification, id }) => {
                 const isRead = readIds.has(id);
                 return (
                 <article

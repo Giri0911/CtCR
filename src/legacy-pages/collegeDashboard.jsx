@@ -12,6 +12,7 @@ import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerific
 import NotificationCenter from "../components/NotificationCenter.jsx";
 import DriveRequestTimeline from "../components/DriveRequestTimeline.jsx";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout.jsx";
+import OrganizationLocationMap from "../components/OrganizationLocationMap.jsx";
 import { api } from "../api/client.js";
 
 const emptyCollegeProfile = {
@@ -21,8 +22,26 @@ const emptyCollegeProfile = {
   tier: "Tier 2",
   geoLocation: "",
   phone: "",
-  website: ""
+  website: "",
+  studentCount: "",
+  facultyCount: "",
+  academicPrograms: "",
+  placementServices: ""
 };
+
+const driveRequestDepartments = [
+  "Computer Science & IT",
+  "Core Engineering",
+  "Data Science & Analytics",
+  "Product Management",
+  "UX/UI & Design",
+  "Finance & Accounting",
+  "Sales & Marketing",
+  "Human Resources",
+  "Operations & Supply Chain",
+  "Customer Support",
+  "Other"
+];
 
 function loadCollegeProfile() {
   try {
@@ -47,6 +66,8 @@ function CollegeDashboard() {
   const [driveDate, setDriveDate] = useState("");
   const [expectedStudents, setExpectedStudents] = useState("");
   const [driveNote, setDriveNote] = useState("");
+  const [selectedDepartments, setSelectedDepartments] = useState([]);
+  const [otherDepartment, setOtherDepartment] = useState("");
   const [driveRequests, setDriveRequests] = useState(loadDriveRequests);
   const [opportunityReports, setOpportunityReports] = useState(loadOpportunityReports);
   const [organizationReports, setOrganizationReports] = useState([]);
@@ -70,6 +91,10 @@ function CollegeDashboard() {
           geoLocation: remoteProfile.GeoLocation || "",
           phone: remoteProfile.Phone || "",
           website: remoteProfile.Website || "",
+          studentCount: remoteProfile.StudentCount ?? "",
+          facultyCount: remoteProfile.FacultyCount ?? "",
+          academicPrograms: remoteProfile.AcademicPrograms || "",
+          placementServices: remoteProfile.PlacementServices || "",
           verificationStatus: remoteProfile.VerificationStatus
         };
         setProfile(nextProfile);
@@ -229,6 +254,12 @@ function CollegeDashboard() {
       college: collegeName.trim(),
       date: driveDate,
       students: Number(expectedStudents),
+      departments: [
+        ...selectedDepartments.filter((department) => department !== "Other"),
+        ...(selectedDepartments.includes("Other")
+          ? [otherDepartment.trim() || "Other"]
+          : [])
+      ],
       message: driveNote.trim(),
       adminStatus: "pending",
       status: "pending",
@@ -243,6 +274,8 @@ function CollegeDashboard() {
     setDriveDate("");
     setExpectedStudents("");
     setDriveNote("");
+    setSelectedDepartments([]);
+    setOtherDepartment("");
   };
 
   const submitCompanyReport = (event) => {
@@ -281,6 +314,10 @@ function CollegeDashboard() {
       geoLocation: profileForm.geoLocation?.trim() || "",
       phone: profileForm.phone.trim(),
       website: profileForm.website.trim(),
+      studentCount: profileForm.studentCount === "" ? null : Number(profileForm.studentCount),
+      facultyCount: profileForm.facultyCount === "" ? null : Number(profileForm.facultyCount),
+      academicPrograms: profileForm.academicPrograms?.trim() || "",
+      placementServices: profileForm.placementServices?.trim() || "",
       verificationStatus: profile.verificationStatus || "not_submitted"
     };
     try {
@@ -389,9 +426,19 @@ function CollegeDashboard() {
   ];
 
   const collegeProfileCompletion = Math.round(
-    [profile.name, profile.email, profile.location, profile.phone, profile.website]
-      .filter((value) => value?.trim())
-      .length / 5 * 100
+    [
+      profile.name,
+      profile.email,
+      profile.location,
+      profile.phone,
+      profile.website,
+      profile.studentCount,
+      profile.facultyCount,
+      profile.academicPrograms,
+      profile.placementServices
+    ]
+      .filter((value) => typeof value === "string" ? value.trim() : value != null && value !== 0)
+      .length / 9 * 100
   );
 
   return (
@@ -482,7 +529,7 @@ function CollegeDashboard() {
                 <input
                   value={profileForm.location}
                   onChange={(event) => setProfileForm({ ...profileForm, location: event.target.value })}
-                  placeholder="City, State"
+                  placeholder="Street address, City, State"
                   required
                 />
               </label>
@@ -505,6 +552,17 @@ function CollegeDashboard() {
                   placeholder="e.g. 16.3067° N, 80.4365° E"
                 />
               </label>
+              <div className="college-profile-wide-field">
+                <OrganizationLocationMap
+                  name={profileForm.name || "College"}
+                  address={profileForm.location}
+                  geoLocation={profileForm.geoLocation}
+                  editable
+                  onGeoLocationChange={(geoLocation) =>
+                    setProfileForm((current) => ({ ...current, geoLocation }))
+                  }
+                />
+              </div>
               <label>
                 <span className="profile-field-label">Contact phone <span className="profile-field-optional">Optional</span></span>
                 <input
@@ -521,6 +579,48 @@ function CollegeDashboard() {
                   value={profileForm.website ?? ""}
                   onChange={(event) => setProfileForm({ ...profileForm, website: event.target.value })}
                   placeholder="https://college.edu"
+                />
+              </label>
+              <label>
+                <span className="profile-field-label">Total enrolled students <span className="profile-field-optional">Optional</span></span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={profileForm.studentCount ?? ""}
+                  onChange={(event) => setProfileForm({ ...profileForm, studentCount: event.target.value })}
+                  placeholder="e.g. 5000"
+                />
+              </label>
+              <label>
+                <span className="profile-field-label">Faculty count <span className="profile-field-optional">Optional</span></span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={profileForm.facultyCount ?? ""}
+                  onChange={(event) => setProfileForm({ ...profileForm, facultyCount: event.target.value })}
+                  placeholder="e.g. 250"
+                />
+              </label>
+              <label className="college-profile-wide-field">
+                <span className="profile-field-label">Academic departments and programs <span className="profile-field-optional">Optional</span></span>
+                <textarea
+                  rows="3"
+                  maxLength="2000"
+                  value={profileForm.academicPrograms ?? ""}
+                  onChange={(event) => setProfileForm({ ...profileForm, academicPrograms: event.target.value })}
+                  placeholder="List the major departments or programs offered"
+                />
+              </label>
+              <label className="college-profile-wide-field">
+                <span className="profile-field-label">Placement and career services <span className="profile-field-optional">Optional</span></span>
+                <textarea
+                  rows="3"
+                  maxLength="2000"
+                  value={profileForm.placementServices ?? ""}
+                  onChange={(event) => setProfileForm({ ...profileForm, placementServices: event.target.value })}
+                  placeholder="Describe placement support, training, or career services"
                 />
               </label>
               <button className="college-profile-save" type="submit">
@@ -552,7 +652,16 @@ function CollegeDashboard() {
                 <div><span>College tier</span><strong>{profile.tier || "Tier 2"}</strong></div>
                 <div><span>Geo location</span><strong>{profile.geoLocation || "Not added"}</strong></div>
                 <div><span>Website</span><strong>{profile.website || "Not added"}</strong></div>
+                <div><span>Total enrolled students</span><strong>{profile.studentCount || "Not added"}</strong></div>
+                <div><span>Faculty count</span><strong>{profile.facultyCount || "Not added"}</strong></div>
+                <div><span>Academic departments and programs</span><strong>{profile.academicPrograms || "Not added"}</strong></div>
+                <div><span>Placement and career services</span><strong>{profile.placementServices || "Not added"}</strong></div>
               </div>
+              <OrganizationLocationMap
+                name={profile.name || "College"}
+                address={profile.location}
+                geoLocation={profile.geoLocation}
+              />
             </>
           )}
 
@@ -950,6 +1059,38 @@ function CollegeDashboard() {
                     required
                   />
                 </label>
+                <fieldset className="drive-request-departments">
+                  <legend>Departments hiring for</legend>
+                  <div className="drive-department-options">
+                    {driveRequestDepartments.map((department) => (
+                      <label className="drive-department-option" key={department}>
+                        <input
+                          type="checkbox"
+                          checked={selectedDepartments.includes(department)}
+                          onChange={(event) => {
+                            const isChecked = event.target.checked;
+                            setSelectedDepartments((current) =>
+                              isChecked
+                                ? [...current, department]
+                                : current.filter((item) => item !== department)
+                            );
+                          }}
+                        />
+                        <span>{department}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {selectedDepartments.includes("Other") && (
+                    <label className="drive-request-other-department">
+                      Specify other department
+                      <input
+                        value={otherDepartment}
+                        onChange={(event) => setOtherDepartment(event.target.value)}
+                        placeholder="Enter a department"
+                      />
+                    </label>
+                  )}
+                </fieldset>
                 <label className="drive-request-note">
                   Note for the company
                   <textarea
@@ -975,6 +1116,9 @@ function CollegeDashboard() {
                   <strong>{request.company}</strong>
                   <span>{request.college} · {request.students} expected students</span>
                   <small>Preferred date: {request.date}</small>
+                  {request.departments?.length > 0 && (
+                    <small>Departments: {request.departments.join(", ")}</small>
+                  )}
                   {request.message && <small>{request.message}</small>}
                   <DriveRequestTimeline adminStatus={request.adminStatus} companyStatus={request.status} />
                 </div>

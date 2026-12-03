@@ -11,17 +11,21 @@ function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError("");
+    setIsSubmitting(true);
 
     try {
-      const account = await api.login({ email, password });
+      const account = await api.login({ email: email.trim().toLowerCase(), password });
       navigate(account.accountType === "college" ? "/college" : "/company");
     } catch (error) {
       console.error("Unable to look up the sign-in account.", error);
-      setLoginError(error.message);
+      setLoginError(error.message || "Unable to sign in. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -99,7 +103,9 @@ function Login() {
                 required
               />
 
-              <button type="submit">Sign in</button>
+              <button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? "Signing in…" : "Sign in"}
+              </button>
             </form>
 
             {loginError && <p className="login-error" role="alert">{loginError}</p>}

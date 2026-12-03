@@ -158,6 +158,32 @@ IF COL_LENGTH(N'dbo.OpportunityReports', N'ExternalId') IS NULL
 IF COL_LENGTH(N'dbo.OrganizationReports', N'ExternalId') IS NULL
     ALTER TABLE dbo.OrganizationReports ADD ExternalId NVARCHAR(100) NULL;
 
+IF OBJECT_ID(N'dbo.Companies', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH(N'dbo.Companies', N'Services') IS NULL
+        ALTER TABLE dbo.Companies ADD Services NVARCHAR(MAX) NULL;
+    IF COL_LENGTH(N'dbo.Companies', N'EmployeeCount') IS NULL
+        ALTER TABLE dbo.Companies ADD EmployeeCount INT NULL;
+    IF COL_LENGTH(N'dbo.Companies', N'HiringDepartmentsJson') IS NULL
+        ALTER TABLE dbo.Companies ADD HiringDepartmentsJson NVARCHAR(MAX) NULL;
+    IF COL_LENGTH(N'dbo.Companies', N'FoundedYear') IS NULL
+        ALTER TABLE dbo.Companies ADD FoundedYear SMALLINT NULL;
+    IF COL_LENGTH(N'dbo.Companies', N'GeoLocation') IS NULL
+        ALTER TABLE dbo.Companies ADD GeoLocation NVARCHAR(200) NULL;
+END;
+
+IF OBJECT_ID(N'dbo.Colleges', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH(N'dbo.Colleges', N'StudentCount') IS NULL
+        ALTER TABLE dbo.Colleges ADD StudentCount INT NULL;
+    IF COL_LENGTH(N'dbo.Colleges', N'FacultyCount') IS NULL
+        ALTER TABLE dbo.Colleges ADD FacultyCount INT NULL;
+    IF COL_LENGTH(N'dbo.Colleges', N'AcademicPrograms') IS NULL
+        ALTER TABLE dbo.Colleges ADD AcademicPrograms NVARCHAR(MAX) NULL;
+    IF COL_LENGTH(N'dbo.Colleges', N'PlacementServices') IS NULL
+        ALTER TABLE dbo.Colleges ADD PlacementServices NVARCHAR(MAX) NULL;
+END;
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Opportunities_CompanyStatus' AND object_id = OBJECT_ID(N'dbo.Opportunities'))
     CREATE INDEX IX_Opportunities_CompanyStatus ON dbo.Opportunities (CompanyName, Status);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Opportunities_TypeExpiry' AND object_id = OBJECT_ID(N'dbo.Opportunities'))

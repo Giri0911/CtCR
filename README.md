@@ -5,14 +5,26 @@ opportunities, employer discovery, and campus hiring workflows.
 
 ## Development
 
-Install dependencies and start the Next.js development server:
+Install dependencies and run the API and Next.js development server in separate
+terminals. Login and registration require the API to be running on port 5000.
 
 ```bash
 npm install
 npm run dev
 ```
 
-The application is served at `http://localhost:3000`.
+```bash
+cd server
+npm install
+npm start
+```
+
+The application is served at `http://localhost:3000`, and the API at
+`http://localhost:5000`. The API loads its database settings from
+`server/.env`; use `server/.env.example` as a template and make sure the
+configured SQL Server is reachable. The frontend defaults to the local API;
+set `NEXT_PUBLIC_API_URL` to the reachable API base URL when hosting the
+frontend elsewhere.
 
 ## Production
 

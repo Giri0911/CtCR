@@ -10,16 +10,33 @@ import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerific
 import NotificationCenter from "../components/NotificationCenter.jsx";
 import DriveRequestTimeline from "../components/DriveRequestTimeline.jsx";
 import OpportunityEditor from "../components/OpportunityEditor.jsx";
+import OrganizationLocationMap from "../components/OrganizationLocationMap.jsx";
 import { api } from "../api/client.js";
 
 const companyName = "TechNova Technologies";
+const companyHiringDepartments = [
+  "Engineering",
+  "Information Technology",
+  "Data Science & Analytics",
+  "Product & Design",
+  "Sales & Marketing",
+  "Finance & Accounting",
+  "Human Resources",
+  "Operations & Supply Chain",
+  "Customer Support"
+];
 const defaultCompanyProfile = {
   name: companyName,
   email: "",
   location: "Guntur, Andhra Pradesh",
+  geoLocation: "",
   industry: "Software & Technology",
   phone: "",
   website: "",
+  services: "",
+  employeeCount: "",
+  hiringDepartments: [],
+  foundedYear: "",
   verificationStatus: "not_submitted"
 };
 
@@ -165,8 +182,13 @@ function CompanyDashboard() {
           email: remoteProfile.Email,
           location: remoteProfile.Location,
           industry: remoteProfile.Industry,
+          geoLocation: remoteProfile.GeoLocation || "",
           phone: remoteProfile.Phone || "",
           website: remoteProfile.Website || "",
+          services: remoteProfile.Services || "",
+          employeeCount: remoteProfile.EmployeeCount ?? "",
+          hiringDepartments: remoteProfile.HiringDepartments || [],
+          foundedYear: remoteProfile.FoundedYear ?? "",
           verificationStatus: remoteProfile.VerificationStatus
         };
         setCompanyProfile(nextProfile);
@@ -470,9 +492,14 @@ function CompanyDashboard() {
       ...companyProfile,
       email: companyProfileForm.email.trim(),
       location: companyProfileForm.location.trim(),
+      geoLocation: companyProfileForm.geoLocation?.trim() || "",
       industry: companyProfileForm.industry.trim(),
       phone: companyProfileForm.phone?.trim() ?? "",
       website: companyProfileForm.website?.trim() ?? "",
+      services: companyProfileForm.services?.trim() ?? "",
+      employeeCount: companyProfileForm.employeeCount === "" ? null : Number(companyProfileForm.employeeCount),
+      hiringDepartments: companyProfileForm.hiringDepartments,
+      foundedYear: companyProfileForm.foundedYear === "" ? null : Number(companyProfileForm.foundedYear),
       verificationStatus: companyProfile.verificationStatus || "not_submitted"
     };
     try {
@@ -544,9 +571,20 @@ function CompanyDashboard() {
   };
 
   const companyProfileCompletion = Math.round(
-    [companyProfile.name, companyProfile.email, companyProfile.industry, companyProfile.location, companyProfile.phone, companyProfile.website]
-      .filter((value) => value?.trim())
-      .length / 6 * 100
+    [
+      companyProfile.name,
+      companyProfile.email,
+      companyProfile.industry,
+      companyProfile.location,
+      companyProfile.phone,
+      companyProfile.website,
+      companyProfile.services,
+      companyProfile.employeeCount,
+      companyProfile.hiringDepartments?.length ? "selected" : "",
+      companyProfile.foundedYear
+    ]
+      .filter((value) => typeof value === "string" ? value.trim() : value != null && value !== 0)
+      .length / 10 * 100
   );
   const companyNotifications = [
     ...loadDriveRequests()
@@ -745,10 +783,29 @@ function CompanyDashboard() {
                   <input
                     value={companyProfileForm.location}
                     onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, location: event.target.value })}
-                    placeholder="City, State"
+                    placeholder="Street address, City, State"
                     required
                   />
                 </label>
+                <label>
+                  Geo location
+                  <input
+                    value={companyProfileForm.geoLocation ?? ""}
+                    onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, geoLocation: event.target.value })}
+                    placeholder="e.g. 16.3067° N, 80.4365° E"
+                  />
+                </label>
+                <div className="company-profile-wide-field">
+                  <OrganizationLocationMap
+                    name={companyProfileForm.name || "Company"}
+                    address={companyProfileForm.location}
+                    geoLocation={companyProfileForm.geoLocation}
+                    editable
+                    onGeoLocationChange={(geoLocation) =>
+                      setCompanyProfileForm((current) => ({ ...current, geoLocation }))
+                    }
+                  />
+                </div>
                 <label>
                   <span className="profile-field-label">Contact phone <span className="profile-field-optional">Optional</span></span>
                   <input
@@ -767,6 +824,62 @@ function CompanyDashboard() {
                     placeholder="https://company.com"
                   />
                 </label>
+                <label>
+                  <span className="profile-field-label">Number of employees <span className="profile-field-optional">Optional</span></span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={companyProfileForm.employeeCount ?? ""}
+                    onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, employeeCount: event.target.value })}
+                    placeholder="e.g. 250"
+                  />
+                </label>
+                <label>
+                  <span className="profile-field-label">Year founded <span className="profile-field-optional">Optional</span></span>
+                  <input
+                    type="number"
+                    min="1800"
+                    max={new Date().getFullYear()}
+                    step="1"
+                    value={companyProfileForm.foundedYear ?? ""}
+                    onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, foundedYear: event.target.value })}
+                    placeholder="e.g. 2012"
+                  />
+                </label>
+                <label className="company-profile-wide-field">
+                  <span className="profile-field-label">Services offered <span className="profile-field-optional">Optional</span></span>
+                  <textarea
+                    rows="3"
+                    maxLength="2000"
+                    value={companyProfileForm.services ?? ""}
+                    onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, services: event.target.value })}
+                    placeholder="Describe the products or services your company provides"
+                  />
+                </label>
+                <fieldset className="company-profile-departments">
+                  <legend>Departments hiring from</legend>
+                  <div className="company-profile-department-options">
+                    {companyHiringDepartments.map((department) => (
+                      <label className="company-profile-department-option" key={department}>
+                        <input
+                          type="checkbox"
+                          checked={(companyProfileForm.hiringDepartments || []).includes(department)}
+                          onChange={(event) => {
+                            const isChecked = event.target.checked;
+                            setCompanyProfileForm((current) => ({
+                              ...current,
+                              hiringDepartments: isChecked
+                                ? [...(current.hiringDepartments || []), department]
+                                : (current.hiringDepartments || []).filter((item) => item !== department)
+                            }));
+                          }}
+                        />
+                        <span>{department}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <div className="company-profile-form-actions">
                   <button className="company-profile-save" type="submit">Save profile</button>
                   {companyProfile.email && (
@@ -814,8 +927,18 @@ function CompanyDashboard() {
                   <div><span>Contact email</span><strong>{companyProfile.email || "Not added"}</strong></div>
                   <div><span>Phone</span><strong>{companyProfile.phone || "Not added"}</strong></div>
                   <div><span>Location</span><strong>{companyProfile.location}</strong></div>
+                  <div><span>Geo location</span><strong>{companyProfile.geoLocation || "Not added"}</strong></div>
                   <div><span>Website</span><strong>{companyProfile.website || "Not added"}</strong></div>
+                  <div><span>Services offered</span><strong>{companyProfile.services || "Not added"}</strong></div>
+                  <div><span>Number of employees</span><strong>{companyProfile.employeeCount || "Not added"}</strong></div>
+                  <div><span>Hiring departments</span><strong>{companyProfile.hiringDepartments?.join(", ") || "Not added"}</strong></div>
+                  <div><span>Year founded</span><strong>{companyProfile.foundedYear || "Not added"}</strong></div>
                 </div>
+                <OrganizationLocationMap
+                  name={companyProfile.name || "Company"}
+                  address={companyProfile.location}
+                  geoLocation={companyProfile.geoLocation}
+                />
               </>
             )}
 
@@ -990,6 +1113,9 @@ function CompanyDashboard() {
                   </div>
                   <p>Preferred date: {request.date}</p>
                   <p>{request.students} expected students</p>
+                  {request.departments?.length > 0 && (
+                    <p>Departments: {request.departments.join(", ")}</p>
+                  )}
                   {request.message && <p className="drive-request-message">{request.message}</p>}
                   <DriveRequestTimeline adminStatus={request.adminStatus} companyStatus={request.status} />
                 </div>

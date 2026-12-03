@@ -39,6 +39,40 @@ function sendServerError(res, error, message) {
   res.status(500).json({ error: message });
 }
 
+function readOptionalProfileText(value, label, maxLength) {
+  if (value == null) return { value: null };
+  if (typeof value !== "string") return { error: `${label} must be text.` };
+  const text = value.trim();
+  if (text.length > maxLength) return { error: `${label} must be ${maxLength} characters or fewer.` };
+  return { value: text || null };
+}
+
+function readOptionalProfileCount(value, label, maxValue = 2147483647) {
+  if (value == null || value === "") return { value: null };
+  const count = Number(value);
+  if (!Number.isSafeInteger(count) || count < 1 || count > maxValue) {
+    return { error: `${label} must be a whole number greater than zero.` };
+  }
+  return { value: count };
+}
+
+function readProfileStringList(value, label) {
+  if (!Array.isArray(value)) return { error: `${label} must be a list.` };
+  const items = value.map((item) => typeof item === "string" ? item.trim() : "");
+  if (items.some((item) => !item || item.length > 100) || items.length > 30) {
+    return { error: `${label} must contain up to 30 non-empty values of 100 characters or fewer.` };
+  }
+  return { value: [...new Set(items)] };
+}
+
+function parseProfileStringList(value, label) {
+  const parsed = JSON.parse(value || "[]");
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+    throw new Error(`Stored ${label} must be a JSON string list.`);
+  }
+  return parsed;
+}
+
 function requireAuth(req, res, next) {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
   try {
@@ -361,7 +395,14 @@ app.get("/api/profiles/:accountType/:email", requireAuth, async (req, res) => {
         WHERE Email = @email
       `);
     if (!result.recordset[0]) return res.status(404).json({ error: "Profile not found." });
-    res.json(result.recordset[0]);
+      const profile = result.recordset[0];
+      if (table === "Companies") {
+        return res.json({
+          ...profile,
+          HiringDepartments: parseProfileStringList(profile.HiringDepartmentsJson, "hiring departments")
+        });
+      }
+      res.json(profile);
   } catch (error) {
     sendServerError(res, error, "Unable to load the profile.");
   }
@@ -377,6 +418,29 @@ app.put("/api/profiles/:accountType/:email", requireAuth, async (req, res) => {
   }
 
   const profile = req.body || {};
+  const profileFields = {
+    services: readOptionalProfileText(profile.services, "Services", 2000),
+    employeeCount: readOptionalProfileCount(profile.employeeCount, "Employee count"),
+    hiringDepartments: readProfileStringList(profile.hiringDepartments ?? [], "Hiring departments"),
+    foundedYear: readOptionalProfileCount(profile.foundedYear, "Founded year", new Date().getFullYear()),
+    geoLocation: readOptionalProfileText(profile.geoLocation, "Geo location", 200)
+  };
+  const collegeFields = {
+    studentCount: readOptionalProfileCount(profile.studentCount, "Student count"),
+    facultyCount: readOptionalProfileCount(profile.facultyCount, "Faculty count"),
+    academicPrograms: readOptionalProfileText(profile.academicPrograms, "Academic programs", 2000),
+    placementServices: readOptionalProfileText(profile.placementServices, "Placement services", 2000)
+  };
+  const fieldErrors = table === "Companies"
+    ? [profileFields.services, profileFields.employeeCount, profileFields.hiringDepartments, profileFields.foundedYear, profileFields.geoLocation]
+    : Object.values(collegeFields);
+  const invalidField = fieldErrors.find((field) => field.error);
+  if (invalidField) return res.status(400).json({ error: invalidField.error });
+  if (table === "Companies" && profileFields.foundedYear.value != null &&
+      profileFields.foundedYear.value < 1800) {
+    return res.status(400).json({ error: "Founded year must be 1800 or later." });
+  }
+
   try {
     const pool = await getPool();
     const request = pool.request()
@@ -390,10 +454,18 @@ app.put("/api/profiles/:accountType/:email", requireAuth, async (req, res) => {
     if (table === "Companies") {
       await request
         .input("industry", sql.NVarChar(150), profile.industry?.trim() || "Software & Technology")
+        .input("services", sql.NVarChar(sql.MAX), profileFields.services.value)
+        .input("employeeCount", sql.Int, profileFields.employeeCount.value)
+        .input("hiringDepartments", sql.NVarChar(sql.MAX), JSON.stringify(profileFields.hiringDepartments.value))
+        .input("foundedYear", sql.SmallInt, profileFields.foundedYear.value)
+        .input("geoLocation", sql.NVarChar(200), profileFields.geoLocation.value)
         .query(`
           UPDATE dbo.Companies
           SET CompanyName = @name, Location = @location, Industry = @industry,
               Phone = @phone, Website = @website, VerificationStatus = @status,
+              Services = @services, EmployeeCount = @employeeCount,
+              HiringDepartmentsJson = @hiringDepartments, FoundedYear = @foundedYear,
+              GeoLocation = @geoLocation,
               UpdatedAt = SYSUTCDATETIME()
           WHERE Email = @email
         `);
@@ -401,11 +473,17 @@ app.put("/api/profiles/:accountType/:email", requireAuth, async (req, res) => {
       await request
         .input("tier", sql.NVarChar(20), profile.tier || "Tier 2")
         .input("geoLocation", sql.NVarChar(200), profile.geoLocation?.trim() || null)
+        .input("studentCount", sql.Int, collegeFields.studentCount.value)
+        .input("facultyCount", sql.Int, collegeFields.facultyCount.value)
+        .input("academicPrograms", sql.NVarChar(sql.MAX), collegeFields.academicPrograms.value)
+        .input("placementServices", sql.NVarChar(sql.MAX), collegeFields.placementServices.value)
         .query(`
           UPDATE dbo.Colleges
           SET CollegeName = @name, Location = @location, CollegeTier = @tier,
               GeoLocation = @geoLocation, Phone = @phone, Website = @website,
-              VerificationStatus = @status, UpdatedAt = SYSUTCDATETIME()
+              VerificationStatus = @status, StudentCount = @studentCount,
+              FacultyCount = @facultyCount, AcademicPrograms = @academicPrograms,
+              PlacementServices = @placementServices, UpdatedAt = SYSUTCDATETIME()
           WHERE Email = @email
         `);
     }

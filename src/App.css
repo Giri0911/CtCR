@@ -2358,7 +2358,8 @@ body {
   font-weight: 600;
 }
 
-.company-profile-edit-form input {
+.company-profile-edit-form input,
+.company-profile-edit-form textarea {
   width: 100%;
   min-height: 38px;
   padding: 9px 11px;
@@ -2368,6 +2369,55 @@ body {
   color: #26364d;
   font: inherit;
   font-weight: 400;
+}
+
+.company-profile-edit-form textarea {
+  resize: vertical;
+}
+
+.company-profile-edit-form .company-profile-wide-field,
+.company-profile-departments {
+  grid-column: 1 / -1;
+}
+
+.company-profile-departments {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.company-profile-departments legend {
+  margin-bottom: 8px;
+  color: #536175;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.company-profile-department-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.company-profile-edit-form label.company-profile-department-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #536175;
+  font-weight: 500;
+}
+
+.company-profile-department-option input[type="checkbox"] {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  accent-color: #247c70;
 }
 
 .company-profile-form-actions {
@@ -2450,6 +2500,263 @@ body {
   margin-top: 7px;
   color: #8793a3;
   font-size: 11px;
+}
+
+.organization-location-map {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e5ebf0;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.organization-location-map-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.organization-location-map-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.organization-location-map-heading h3 {
+  margin: 0;
+  color: #243b55;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.location-pin-status {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #f0f3f6;
+  color: #697789;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.location-pin-status.is-set {
+  background: #eaf5f1;
+  color: #287461;
+}
+
+.organization-location-map-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.organization-location-search {
+  min-height: 31px;
+  padding: 6px 10px;
+  border: 1px solid #d5e0e5;
+  border-radius: 6px;
+  background: #fff;
+  color: #376457;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.organization-location-search:hover:not(:disabled),
+.organization-location-toggle:hover {
+  border-color: #9dc2b8;
+  background: #f5faf8;
+}
+
+.organization-location-search:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.organization-location-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.organization-location-search-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid #d5e0e5;
+  border-radius: 6px;
+  background: #fff;
+  color: #243b55;
+  font: inherit;
+  font-size: 12px;
+}
+
+.organization-location-search-input:focus {
+  border-color: #83b3a7;
+  outline: 2px solid rgb(131 179 167 / 20%);
+}
+
+.organization-location-search-cancel {
+  min-height: 31px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #68778a;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.organization-location-search-cancel:hover:not(:disabled) {
+  background: #f0f3f6;
+  color: #344b61;
+}
+
+.organization-location-search-cancel:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.organization-location-toggle {
+  min-height: 31px;
+  padding: 6px 10px;
+  border: 1px solid #cfe0dc;
+  border-radius: 6px;
+  background: #f5faf8;
+  color: #286c5d;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.organization-location-map-heading a,
+.organization-location-map-empty a {
+  color: #247c70;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.organization-location-map-heading a:hover,
+.organization-location-map-empty a:hover {
+  text-decoration: underline;
+}
+
+.organization-location-picker,
+.organization-location-map-viewer {
+  position: relative;
+  width: 100%;
+  height: 210px;
+  border: 1px solid #dce4ee;
+  border-radius: 7px;
+  background: #eef2f4;
+  overflow: hidden;
+}
+
+.leaflet-location-map {
+  z-index: 0;
+  font: inherit;
+}
+
+.leaflet-location-map .leaflet-control-attribution {
+  font-size: 9px;
+}
+
+.organization-location-marker {
+  border: 0;
+  background: transparent;
+}
+
+.organization-location-marker span {
+  display: block;
+  width: 21px;
+  height: 21px;
+  border: 3px solid #fff;
+  border-radius: 50% 50% 50% 0;
+  background: #d34242;
+  box-shadow: 0 1px 5px rgb(22 34 48 / 45%);
+  transform: rotate(-45deg);
+}
+
+.organization-location-map-empty {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px dashed #d5dee6;
+  border-radius: 7px;
+  background: #f8fafb;
+}
+
+.organization-location-map p,
+.organization-location-map small {
+  color: #68778a;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.organization-location-map p {
+  margin: 0;
+}
+
+.organization-location-map-empty p {
+  color: #68778a;
+}
+
+.organization-location-map .organization-location-map-summary {
+  color: #6b7787;
+}
+
+.organization-location-map .organization-location-map-error {
+  color: #a53a35;
+}
+
+@media (max-width: 640px) {
+  .organization-location-map {
+    padding: 10px;
+  }
+
+  .organization-location-map-heading {
+    align-items: flex-start;
+  }
+
+  .organization-location-map-title {
+    flex-wrap: wrap;
+    gap: 5px 7px;
+  }
+
+  .organization-location-map-actions {
+    flex-wrap: wrap;
+  }
+
+  .organization-location-search-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .organization-location-search-input {
+    grid-column: 1 / -1;
+  }
+
+  .organization-location-picker,
+  .organization-location-map-viewer {
+    height: 180px;
+  }
 }
 
 .company-verified {
@@ -2779,7 +3086,8 @@ body {
   font-weight: 600;
 }
 
-.college-profile-form input {
+.college-profile-form input,
+.college-profile-form textarea {
   width: 100%;
   min-height: 40px;
   padding: 9px 11px;
@@ -2789,6 +3097,14 @@ body {
   color: #26364d;
   font: inherit;
   font-weight: 400;
+}
+
+.college-profile-form textarea {
+  resize: vertical;
+}
+
+.college-profile-form .college-profile-wide-field {
+  grid-column: 1 / -1;
 }
 
 .college-profile-edit,
@@ -3126,6 +3442,52 @@ body {
 
 .drive-request-note {
   grid-column: 1 / -1;
+}
+
+.drive-request-departments {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.drive-request-departments legend {
+  margin-bottom: 10px;
+  color: #4f5f72;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.drive-department-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.drive-request-fields .drive-department-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #4f5f72;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.drive-request-fields .drive-department-option input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  accent-color: #247c70;
+}
+
+.drive-request-fields .drive-request-other-department {
+  max-width: 360px;
+  margin-top: 4px;
 }
 
 .college-drive-request-list,
@@ -6945,6 +7307,7 @@ textarea::placeholder {
 
 .college-dashboard .college-profile-form input,
 .college-dashboard .college-profile-form select,
+.college-dashboard .college-profile-form textarea,
 .college-dashboard .drive-request-fields input,
 .college-dashboard .drive-request-fields textarea {
   min-height: 42px;
@@ -6955,6 +7318,7 @@ textarea::placeholder {
 
 .college-dashboard .college-profile-form input:focus,
 .college-dashboard .college-profile-form select:focus,
+.college-dashboard .college-profile-form textarea:focus,
 .college-dashboard .drive-request-fields input:focus,
 .college-dashboard .drive-request-fields textarea:focus {
   border-color: #147d72;

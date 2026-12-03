@@ -53,7 +53,7 @@ export function CollegePortalSidebar() {
   );
 }
 
-function CollegePortalLayout({ eyebrow = "COLLEGE PLACEMENT PORTAL", title, description, children, contentClassName = "" }) {
+function CollegePortalLayout({ eyebrow = "COLLEGE PLACEMENT PORTAL", title, description, notifications = [], children, contentClassName = "" }) {
   const collegeName = loadCollegeName();
 
   return (
@@ -66,7 +66,7 @@ function CollegePortalLayout({ eyebrow = "COLLEGE PLACEMENT PORTAL", title, desc
             <h1>{title}</h1>
             {description && <p className="college-page-description">{description}</p>}
           </div>
-          <NotificationCenter notifications={[]} scope="college" />
+          <NotificationCenter notifications={notifications} scope="college" />
           <div className="college-user">
             <div className="college-avatar">{collegeName.charAt(0).toUpperCase()}</div>
             <div>

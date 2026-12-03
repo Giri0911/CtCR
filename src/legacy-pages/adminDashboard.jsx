@@ -933,6 +933,9 @@ function AdminDashboard() {
                         <div className="admin-details">
                           <span>Preferred date: {request.date}</span>
                           <span>{request.students} expected students</span>
+                          {request.departments?.length > 0 && (
+                            <span>Departments: {request.departments.join(", ")}</span>
+                          )}
                           {request.message && <span>{request.message}</span>}
                         </div>
                         {reviewStatus === "approved" && (
