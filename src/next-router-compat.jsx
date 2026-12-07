@@ -60,6 +60,24 @@ export function useSearchParams() {
   return [searchParams, setSearchParams];
 }
 
+export function LogoutLink({ children = "Logout", className, onClick, ...props }) {
+  const router = useRouter();
+  const handleLogout = (event) => {
+    onClick?.(event);
+    if (event.defaultPrevented) return;
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("campusxcompany.token");
+      sessionStorage.removeItem("campusxcompany.email");
+    }
+    router.replace("/");
+  };
+  return (
+    <button type="button" className={className} onClick={handleLogout} {...props}>
+      {children}
+    </button>
+  );
+}
+
 export function Navigate({ to, replace = false }) {
   const router = useRouter();
 

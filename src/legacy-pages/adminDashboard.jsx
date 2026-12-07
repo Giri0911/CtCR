@@ -437,6 +437,8 @@ function AdminDashboard() {
           <Link to="/company">Company Portal</Link>
           <Link to="/college/companies">Company Directory</Link>
           <Link to="/opportunities">Browse Opportunities</Link>
+          <Link to="/student-passport">Public Student Passport</Link>
+          <Link to="/verify-certificate">Verify Certificate</Link>
         </nav>
 
       </aside>

@@ -1,7 +1,7 @@
  "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "../next-router-compat.jsx";
+import { Link, LogoutLink, useLocation, useNavigate } from "../next-router-compat.jsx";
 import { hydrateOpportunities, isOpportunityExpired, loadOpportunities, saveOpportunities } from "../Data/opportunities.js";
 import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "../Data/driveRequests.js";
 import { hydrateVerificationRequests, loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
@@ -9,6 +9,14 @@ import { hydrateOrganizationReports, loadOrganizationReports, saveOrganizationRe
 import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerificationDocument } from "../Data/verificationRequests.js";
 import NotificationCenter from "../components/NotificationCenter.jsx";
 import DriveRequestTimeline from "../components/DriveRequestTimeline.jsx";
+import DriveCollaborationPanel from "../components/DriveCollaborationPanel.jsx";
+import DriveRecruitmentTracker from "../components/DriveRecruitmentTracker.jsx";
+import IndustryEventsPortal from "../components/IndustryEventsPortal.jsx";
+import StudentTalentPortal from "../components/StudentTalentPortal.jsx";
+import StudentInternshipsPortal from "../components/StudentInternshipsPortal.jsx";
+import IndustryMentorshipPortal from "../components/IndustryMentorshipPortal.jsx";
+import DigitalMouPortal from "../components/DigitalMouPortal.jsx";
+import RecruitmentAnalyticsDashboard from "../components/RecruitmentAnalyticsDashboard.jsx";
 import OpportunityEditor from "../components/OpportunityEditor.jsx";
 import OrganizationLocationMap from "../components/OrganizationLocationMap.jsx";
 import { api } from "../api/client.js";
@@ -63,21 +71,37 @@ function getTodayDateInputValue() {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
-function getCompanyItems(type, activeCompanyName) {
-  return loadOpportunities()
+function getDaysUntilExpiry(item) {
+  const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item?.expiryDate || "");
+  if (!dateParts) return null;
+  const [year, month, day] = dateParts.slice(1).map(Number);
+  const expiry = new Date(year, month - 1, day);
+  if (
+    expiry.getFullYear() !== year ||
+    expiry.getMonth() !== month - 1 ||
+    expiry.getDate() !== day
+  ) return null;
+
+  const today = new Date();
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((expiry.getTime() - todayStart.getTime()) / 86_400_000);
+}
+
+function getCompanyItems(type, activeCompanyName, opportunities = loadOpportunities()) {
+  return opportunities
     .filter((item) => item.company === activeCompanyName && item.type === type)
     .map((item) => ({
       ...item,
       type: type === "Job" ? item.mode : item.type,
-      status: isOpportunityExpired(item)
-        ? "Expired"
-        : item.status === "closed"
-          ? "Closed"
+      status: item.status === "closed"
+        ? "Closed"
         : item.status === "rejected"
           ? "Rejected"
-          : item.verified
-            ? "Verified"
-            : "Under Review"
+          : isOpportunityExpired(item)
+            ? "Expired"
+            : item.verified
+              ? "Verified"
+              : "Under Review"
     }));
 }
 
@@ -94,7 +118,11 @@ function CompanyDashboard() {
     "#drive-requests",
     "#college-reports",
     "#job-vacancies",
-    "#internships"
+    "#internships",
+    "#student-passports",
+    "#student-internships",
+    "#industry-mentorship",
+    "#industry-events"
   ].includes(location.hash);
   const [showPostedNotice, setShowPostedNotice] = useState(() =>
     Boolean(location.state?.opportunitySubmitted)
@@ -200,8 +228,8 @@ function CompanyDashboard() {
   useEffect(() => {
     Promise.all([hydrateOpportunities(), hydrateDriveRequests(), hydrateVerificationRequests(), hydrateOrganizationReports()])
       .then(([opportunities, requests, verifications, reports]) => {
-        setJobs(opportunities.filter((item) => item.company === companyProfile.name && item.type === "Job"));
-        setInternships(opportunities.filter((item) => item.company === companyProfile.name && item.type === "Internship"));
+        setJobs(getCompanyItems("Job", companyProfile.name, opportunities));
+        setInternships(getCompanyItems("Internship", companyProfile.name, opportunities));
         setDriveRequests(requests.filter((request) =>
           request.company === companyProfile.name && (request.adminStatus || "approved") === "approved"
         ));
@@ -226,14 +254,11 @@ function CompanyDashboard() {
   const deadlinesThisWeek = [...jobs, ...internships].filter((item) => {
     if (
       !item.expiryDate ||
-      isOpportunityExpired(item) ||
+      !item.verified ||
       ["closed", "rejected"].includes(item.status?.toLowerCase())
     ) return false;
-    const deadline = new Date(`${item.expiryDate}T00:00:00`);
-    const today = new Date();
-    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const daysUntilDeadline = Math.round((deadline.getTime() - todayStart.getTime()) / 86_400_000);
-    return daysUntilDeadline >= 0 && daysUntilDeadline <= 7;
+    const daysUntilDeadline = getDaysUntilExpiry(item);
+    return daysUntilDeadline !== null && daysUntilDeadline >= 0 && daysUntilDeadline <= 7;
   }).length;
 
   const [job, setJob] = useState({
@@ -442,13 +467,26 @@ function CompanyDashboard() {
       return;
     }
 
+    const renewingExpiredListing =
+      isOpportunityExpired(existingOpportunity) &&
+      !["closed", "rejected"].includes(existingOpportunity.status?.toLowerCase());
     refreshCompanyOpportunities(allOpportunities.map((item) =>
       item.id === opportunityId && item.company === companyProfile.name
-        ? { ...item, expiryDate }
+        ? {
+            ...item,
+            expiryDate,
+            ...(renewingExpiredListing ? { status: "pending", verified: false } : {}),
+            updatedAt: new Date().toISOString()
+          }
         : item
     ));
-    setOpportunityFeedback(`Application deadline updated for ${existingOpportunity.title}. Listing status was not changed.`);
+    setOpportunityFeedback(renewingExpiredListing
+      ? `${existingOpportunity.title} was renewed and submitted for verification.`
+      : `Application deadline updated for ${existingOpportunity.title}.`);
   };
+
+  const renewExpiredOpportunity = (opportunityId) =>
+    updateOpportunityDeadline(opportunityId, getDefaultExpiryDate());
 
   const updateDriveRequest = (requestId, status) => {
     const updatedRequests = loadDriveRequests().map((request) =>
@@ -624,6 +662,28 @@ function CompanyDashboard() {
         message: `${item.type} · ${item.location}`,
         tone: item.status === "verified" ? "success" : "warning",
         to: item.type === "Job" ? "/company#job-vacancies" : "/company#internships"
+      })),
+    ...loadOpportunities()
+      .filter((item) =>
+        item.company === companyProfile.name &&
+        item.verified &&
+        item.expiryDate &&
+        !["closed", "rejected"].includes(item.status?.toLowerCase())
+      )
+      .map((item) => ({ item, daysUntilExpiry: getDaysUntilExpiry(item) }))
+      .filter(({ daysUntilExpiry }) => daysUntilExpiry !== null && daysUntilExpiry <= 7)
+      .map(({ item, daysUntilExpiry }) => ({
+        id: `expiry-${item.id}-${item.expiryDate}`,
+        title: daysUntilExpiry < 0
+          ? `${item.title} listing expired`
+          : daysUntilExpiry === 0
+            ? `${item.title} closes today`
+            : `${item.title} closes in ${daysUntilExpiry} days`,
+        message: daysUntilExpiry < 0
+          ? "Renew this listing to submit it for verification again."
+          : "Review the application deadline or renew the listing.",
+        tone: daysUntilExpiry <= 2 ? "warning" : "info",
+        to: item.type === "Job" ? "/company#job-vacancies" : "/company#internships"
       }))
   ];
 
@@ -660,15 +720,36 @@ function CompanyDashboard() {
             Report a College
           </Link>
 
+          <p className="company-menu-title">LATEST FEATURES</p>
+          <Link className={location.hash === "#student-passports" ? "company-active-menu" : ""} to="/company#student-passports">
+            Student Talent
+          </Link>
+          <Link className={location.hash === "#student-internships" ? "company-active-menu" : ""} to="/company#student-internships">
+            Internships
+          </Link>
+          <Link className={location.hash === "#industry-mentorship" ? "company-active-menu" : ""} to="/company#industry-mentorship">
+            Mentorship
+          </Link>
+          <Link className={location.hash === "#industry-events" ? "company-active-menu" : ""} to="/company#industry-events">
+            Events & Workshops
+          </Link>
+          <Link to="/verify-certificate">
+            Verify Certificate
+          </Link>
+
           <p className="company-menu-title">ACCOUNT</p>
 
           <Link className={showingProfile ? "company-active-menu" : ""} to="/company#company-profile">
             Company Profile
           </Link>
 
-          <Link to="/">
-            Logout
+          <Link to="/account">
+            Account security
           </Link>
+
+          <LogoutLink>
+            Logout
+          </LogoutLink>
         </nav>
 
       </aside>
@@ -1137,10 +1218,27 @@ function CompanyDashboard() {
                     </button>
                   </div>
                 )}
+                {request.status === "accepted" && (request.adminStatus || "approved") === "approved" && (
+                  <>
+                    <DriveCollaborationPanel key={`collaboration-${request.id}`} driveRequestId={request.id} />
+                    <DriveRecruitmentTracker
+                      key={`recruitment-${request.id}`}
+                      driveRequestId={request.id}
+                      editable
+                    />
+                  </>
+                )}
               </article>
             ))}
           </div>
         </section>
+
+        <StudentTalentPortal accountType="company" />
+        <StudentInternshipsPortal accountType="company" />
+        <IndustryMentorshipPortal accountType="company" />
+        <IndustryEventsPortal accountType="company" />
+        <DigitalMouPortal accountType="company" />
+        <RecruitmentAnalyticsDashboard accountType="company" />
 
         <section className="company-opportunities-section company-report-section" id="college-reports">
           <div className="company-section-heading">
@@ -1677,7 +1775,9 @@ function CompanyDashboard() {
                     >
                       Modify job
                     </button>
-                    {item.status === "Closed" ? (
+                    {item.status === "Expired" ? (
+                      <button type="button" onClick={() => renewExpiredOpportunity(item.id)}>Renew 30 days</button>
+                    ) : item.status === "Closed" ? (
                       <button type="button" onClick={() => updateOpportunityStatus(item.id, "pending")}>Reopen</button>
                     ) : item.status !== "Rejected" ? (
                       <button type="button" onClick={() => updateOpportunityStatus(item.id, "closed")}>Close</button>
@@ -1755,7 +1855,7 @@ function CompanyDashboard() {
                   <span>{item.mode}</span>
 
                   <span className="company-active-status">
-                    {isOpportunityExpired(item) ? "Expired" : item.verified ? "Active" : "Under Review"}
+                    {item.status}
                     <label className="company-deadline-control">
                       <span>Apply by</span>
                       <input
@@ -1778,7 +1878,9 @@ function CompanyDashboard() {
                     >
                       Modify internship
                     </button>
-                    {item.status === "Closed" ? (
+                    {item.status === "Expired" ? (
+                      <button type="button" onClick={() => renewExpiredOpportunity(item.id)}>Renew 30 days</button>
+                    ) : item.status === "Closed" ? (
                       <button type="button" onClick={() => updateOpportunityStatus(item.id, "pending")}>Reopen</button>
                     ) : item.status !== "Rejected" ? (
                       <button type="button" onClick={() => updateOpportunityStatus(item.id, "closed")}>Close</button>

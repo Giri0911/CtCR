@@ -12,6 +12,7 @@ function Login() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -31,7 +32,7 @@ function Login() {
 
   return (
 
-    <main className="auth-page login-page">
+    <main className="auth-page login-page" id="main-content">
       <div className="login-shell">
         <aside className="login-showcase">
           <Link className="login-brand" to="/" aria-label="CampusXCompany home">
@@ -93,15 +94,26 @@ function Login() {
               <div className="login-password-heading">
                 <label htmlFor="login-password">Password</label>
               </div>
-              <input
-                id="login-password"
-                type="password"
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <div className="auth-password-field">
+                <input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-password-toggle"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((current) => !current)}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
 
               <button type="submit" disabled={isSubmitting}>
                 {isSubmitting ? "Signing in…" : "Sign in"}
@@ -112,6 +124,9 @@ function Login() {
 
             <p className="login-signup-prompt">
               New to CampusXCompany? <Link to="/register">Create an account</Link>
+            </p>
+            <p className="login-signup-prompt">
+              <Link to="/forgot-password">Forgot password?</Link>
             </p>
           </div>
         </section>

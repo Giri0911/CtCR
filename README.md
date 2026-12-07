@@ -25,6 +25,13 @@ The application is served at `http://localhost:3000`, and the API at
 configured SQL Server is reachable. The frontend defaults to the local API;
 set `NEXT_PUBLIC_API_URL` to the reachable API base URL when hosting the
 frontend elsewhere.
+Set `NEXT_PUBLIC_SITE_URL` to the deployed frontend URL for sitemap and
+robots metadata.
+
+For password recovery emails, configure `SMTP_HOST`, `SMTP_PORT`,
+`SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL`
+in `server/.env`. Without SMTP configuration, development responses include
+a local reset URL and the API logs it to the server console.
 
 ## Production
 

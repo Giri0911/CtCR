@@ -9,8 +9,18 @@ import { hydrateOrganizationReports, saveOrganizationReports } from "../Data/org
 import { hydrateOpportunities, isOpportunityActive, loadOpportunities } from "../Data/opportunities.js";
 import { hydrateVerificationRequests, loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
 import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerificationDocument } from "../Data/verificationRequests.js";
+import { getCollegeProgramNames, matchCompanyToCollege } from "../Data/recommendations.js";
+import { useHydrationReady } from "../hooks/useHydrationReady.js";
 import NotificationCenter from "../components/NotificationCenter.jsx";
 import DriveRequestTimeline from "../components/DriveRequestTimeline.jsx";
+import DriveCollaborationPanel from "../components/DriveCollaborationPanel.jsx";
+import DriveRecruitmentTracker from "../components/DriveRecruitmentTracker.jsx";
+import IndustryEventsPortal from "../components/IndustryEventsPortal.jsx";
+import StudentTalentPortal from "../components/StudentTalentPortal.jsx";
+import StudentInternshipsPortal from "../components/StudentInternshipsPortal.jsx";
+import IndustryMentorshipPortal from "../components/IndustryMentorshipPortal.jsx";
+import DigitalMouPortal from "../components/DigitalMouPortal.jsx";
+import RecruitmentAnalyticsDashboard from "../components/RecruitmentAnalyticsDashboard.jsx";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout.jsx";
 import OrganizationLocationMap from "../components/OrganizationLocationMap.jsx";
 import { api } from "../api/client.js";
@@ -25,9 +35,18 @@ const emptyCollegeProfile = {
   website: "",
   studentCount: "",
   facultyCount: "",
+  programEnrollments: [],
   academicPrograms: "",
   placementServices: ""
 };
+
+const collegeProgramLevels = [
+  "Undergraduate",
+  "Postgraduate",
+  "Diploma",
+  "Doctoral",
+  "Certificate / Other"
+];
 
 const driveRequestDepartments = [
   "Computer Science & IT",
@@ -46,7 +65,14 @@ const driveRequestDepartments = [
 function loadCollegeProfile() {
   try {
     const savedProfile = localStorage.getItem("collegeProfile");
-    return savedProfile ? { ...emptyCollegeProfile, ...JSON.parse(savedProfile) } : emptyCollegeProfile;
+    if (!savedProfile) return emptyCollegeProfile;
+    const profile = { ...emptyCollegeProfile, ...JSON.parse(savedProfile) };
+    return {
+      ...profile,
+      programEnrollments: Array.isArray(profile.programEnrollments)
+        ? profile.programEnrollments
+        : []
+    };
   } catch {
     return emptyCollegeProfile;
   }
@@ -74,8 +100,11 @@ function CollegeDashboard() {
   const [reportForm, setReportForm] = useState({ organizationName: "", reason: "Unprofessional conduct", details: "" });
   const [reportFeedback, setReportFeedback] = useState("");
   const [profile, setProfile] = useState(loadCollegeProfile);
+  const [profileSaveError, setProfileSaveError] = useState("");
   const [requestFeedback, setRequestFeedback] = useState("");
   const initialProfileRef = useRef(profile);
+  const nextProgramRowId = useRef(0);
+  const recommendationsReady = useHydrationReady();
 
   useEffect(() => {
     const initialProfile = initialProfileRef.current;
@@ -93,6 +122,13 @@ function CollegeDashboard() {
           website: remoteProfile.Website || "",
           studentCount: remoteProfile.StudentCount ?? "",
           facultyCount: remoteProfile.FacultyCount ?? "",
+          programEnrollments: Array.isArray(remoteProfile.ProgramEnrollments)
+            ? remoteProfile.ProgramEnrollments.map((program) => ({
+                ...program,
+                enrolledStudents: String(program.enrolledStudents ?? ""),
+                annualIntake: program.annualIntake == null ? "" : String(program.annualIntake)
+              }))
+            : [],
           academicPrograms: remoteProfile.AcademicPrograms || "",
           placementServices: remoteProfile.PlacementServices || "",
           verificationStatus: remoteProfile.VerificationStatus
@@ -194,7 +230,10 @@ function CollegeDashboard() {
     return {
       ...company,
       jobs: companyOpportunities.filter((item) => item.type === "Job").length,
-      internships: companyOpportunities.filter((item) => item.type === "Internship").length
+      internships: companyOpportunities.filter((item) => item.type === "Internship").length,
+      recommendation: company.verified
+        ? matchCompanyToCollege(company, companyOpportunities, profile)
+        : { score: 0, matchedProgram: "", signals: [], reason: "" }
     };
   });
 
@@ -231,6 +270,8 @@ function CollegeDashboard() {
     .filter((report) => report.reporterEmail?.toLowerCase() === profile.email?.toLowerCase())
     .sort((first, second) => (second.reportedAt || "").localeCompare(first.reportedAt || ""));
 
+  const hasCollegePrograms =
+    recommendationsReady && getCollegeProgramNames(profile).length > 0;
   const filteredCompanies = companiesWithOpportunities.filter((company) => {
     const matchesSearch =
       company.name.toLowerCase().includes(search.toLowerCase());
@@ -244,7 +285,9 @@ function CollegeDashboard() {
       (type === "Internships" && company.internships > 0);
 
     return matchesSearch && matchesIndustry && matchesType;
-  });
+  }).sort((first, second) =>
+    hasCollegePrograms ? second.recommendation.score - first.recommendation.score : 0
+  );
 
   const sendDriveRequest = (event) => {
     event.preventDefault();
@@ -306,6 +349,43 @@ function CollegeDashboard() {
 
   const saveCollegeProfile = async (event) => {
     event.preventDefault();
+    setProfileSaveError("");
+    const programEnrollments = (Array.isArray(profileForm.programEnrollments)
+      ? profileForm.programEnrollments
+      : []
+    ).map((program) => ({
+      programName: String(program.programName || "").trim(),
+      studyLevel: program.studyLevel || "Undergraduate",
+      enrolledStudents:
+        program.enrolledStudents === "" || program.enrolledStudents == null
+          ? null
+          : Number(program.enrolledStudents),
+      annualIntake:
+        program.annualIntake === "" || program.annualIntake == null
+          ? null
+          : Number(program.annualIntake)
+    }));
+    const invalidProgram = programEnrollments.some((program) =>
+      !program.programName ||
+      program.programName.length > 150 ||
+      !collegeProgramLevels.includes(program.studyLevel) ||
+      !Number.isSafeInteger(program.enrolledStudents) ||
+      program.enrolledStudents < 0 ||
+      program.enrolledStudents > 2147483647 ||
+      (program.annualIntake != null &&
+        (!Number.isSafeInteger(program.annualIntake) ||
+          program.annualIntake < 0 ||
+          program.annualIntake > 2147483647))
+    );
+    if (programEnrollments.length > 30 || invalidProgram) {
+      setProfileSaveError(
+        programEnrollments.length > 30
+          ? "Add no more than 30 programs."
+          : "Enter a program name and a valid whole-number enrollment count for each row."
+      );
+      return;
+    }
+
     const updatedProfile = {
       name: profileForm.name.trim(),
       email: profileForm.email.trim(),
@@ -316,6 +396,7 @@ function CollegeDashboard() {
       website: profileForm.website.trim(),
       studentCount: profileForm.studentCount === "" ? null : Number(profileForm.studentCount),
       facultyCount: profileForm.facultyCount === "" ? null : Number(profileForm.facultyCount),
+      programEnrollments,
       academicPrograms: profileForm.academicPrograms?.trim() || "",
       placementServices: profileForm.placementServices?.trim() || "",
       verificationStatus: profile.verificationStatus || "not_submitted"
@@ -329,8 +410,45 @@ function CollegeDashboard() {
       setEditingProfile(false);
     } catch (error) {
       console.error("Unable to save the college profile.", error);
-      setRequestFeedback(error.message);
+      setProfileSaveError(error.message);
     }
+  };
+
+  const addProgramEnrollment = () => {
+    setProfileForm((current) => ({
+      ...current,
+      programEnrollments: [
+        ...(Array.isArray(current.programEnrollments) ? current.programEnrollments : []),
+        {
+          id: `program-${nextProgramRowId.current++}`,
+          programName: "",
+          studyLevel: "Undergraduate",
+          enrolledStudents: "",
+          annualIntake: ""
+        }
+      ]
+    }));
+    setProfileSaveError("");
+  };
+
+  const updateProgramEnrollment = (index, field, value) => {
+    setProfileForm((current) => ({
+      ...current,
+      programEnrollments: current.programEnrollments.map((program, programIndex) =>
+        programIndex === index ? { ...program, [field]: value } : program
+      )
+    }));
+    setProfileSaveError("");
+  };
+
+  const removeProgramEnrollment = (index) => {
+    setProfileForm((current) => ({
+      ...current,
+      programEnrollments: current.programEnrollments.filter(
+        (_, programIndex) => programIndex !== index
+      )
+    }));
+    setProfileSaveError("");
   };
 
   const submitVerificationApplication = (event) => {
@@ -434,11 +552,12 @@ function CollegeDashboard() {
       profile.website,
       profile.studentCount,
       profile.facultyCount,
+      profile.programEnrollments?.length ? "added" : "",
       profile.academicPrograms,
       profile.placementServices
     ]
       .filter((value) => typeof value === "string" ? value.trim() : value != null && value !== 0)
-      .length / 9 * 100
+      .length / 10 * 100
   );
 
   return (
@@ -603,6 +722,97 @@ function CollegeDashboard() {
                   placeholder="e.g. 250"
                 />
               </label>
+              <section className="college-programs-editor college-profile-wide-field" aria-labelledby="college-programs-heading">
+                <div className="college-programs-editor-heading">
+                  <div>
+                    <h3 id="college-programs-heading">Programs &amp; enrollment</h3>
+                    <p>Share current enrollment and yearly intake for each course or program.</p>
+                  </div>
+                  <button
+                    className="college-program-add"
+                    type="button"
+                    onClick={addProgramEnrollment}
+                    disabled={(profileForm.programEnrollments?.length || 0) >= 30}
+                  >
+                    Add program
+                  </button>
+                </div>
+                {profileForm.programEnrollments?.length ? (
+                  <div className="college-program-list">
+                    {profileForm.programEnrollments.map((program, index) => (
+                      <div className="college-program-row" key={program.id || `saved-program-${index}`}>
+                        <label>
+                          <span>Course / program</span>
+                          <input
+                            type="text"
+                            value={program.programName || ""}
+                            onChange={(event) =>
+                              updateProgramEnrollment(index, "programName", event.target.value)
+                            }
+                            placeholder="e.g. B.Tech Computer Science"
+                            maxLength={150}
+                            required
+                          />
+                        </label>
+                        <label>
+                          <span>Study level</span>
+                          <select
+                            value={program.studyLevel || "Undergraduate"}
+                            onChange={(event) =>
+                              updateProgramEnrollment(index, "studyLevel", event.target.value)
+                            }
+                          >
+                            {collegeProgramLevels.map((level) => (
+                              <option key={level} value={level}>{level}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          <span>Students enrolled</span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="2147483647"
+                            step="1"
+                            value={program.enrolledStudents ?? ""}
+                            onChange={(event) =>
+                              updateProgramEnrollment(index, "enrolledStudents", event.target.value)
+                            }
+                            placeholder="e.g. 420"
+                            required
+                          />
+                        </label>
+                        <label>
+                          <span>Annual intake <span className="profile-field-optional">Optional</span></span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="2147483647"
+                            step="1"
+                            value={program.annualIntake ?? ""}
+                            onChange={(event) =>
+                              updateProgramEnrollment(index, "annualIntake", event.target.value)
+                            }
+                            placeholder="e.g. 120"
+                          />
+                        </label>
+                        <button
+                          className="college-program-remove"
+                          type="button"
+                          aria-label={`Remove ${program.programName || `program ${index + 1}`}`}
+                          onClick={() => removeProgramEnrollment(index)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="college-program-empty">
+                    Add a program to record how many students are currently studying each course.
+                  </p>
+                )}
+              </section>
               <label className="college-profile-wide-field">
                 <span className="profile-field-label">Academic departments and programs <span className="profile-field-optional">Optional</span></span>
                 <textarea
@@ -623,6 +833,11 @@ function CollegeDashboard() {
                   placeholder="Describe placement support, training, or career services"
                 />
               </label>
+              {profileSaveError && (
+                <p className="college-profile-error college-profile-wide-field" role="alert">
+                  {profileSaveError}
+                </p>
+              )}
               <button className="college-profile-save" type="submit">
                 Save profile
               </button>
@@ -657,6 +872,47 @@ function CollegeDashboard() {
                 <div><span>Academic departments and programs</span><strong>{profile.academicPrograms || "Not added"}</strong></div>
                 <div><span>Placement and career services</span><strong>{profile.placementServices || "Not added"}</strong></div>
               </div>
+              <section className="college-programs-overview" aria-labelledby="college-programs-overview-heading">
+                <div className="college-programs-overview-heading">
+                  <div>
+                    <h3 id="college-programs-overview-heading">Programs &amp; enrollment</h3>
+                    <p>Current student enrollment and annual intake by course.</p>
+                  </div>
+                  <span>{profile.programEnrollments?.length || 0} programs</span>
+                </div>
+                {profile.programEnrollments?.length ? (
+                  <div className="college-program-table-wrap">
+                    <table className="college-program-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Course / program</th>
+                          <th scope="col">Study level</th>
+                          <th scope="col">Students enrolled</th>
+                          <th scope="col">Annual intake</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {profile.programEnrollments.map((program, index) => (
+                          <tr key={program.id || `${program.programName}-${index}`}>
+                            <td>{program.programName}</td>
+                            <td>{program.studyLevel}</td>
+                            <td>{Number(program.enrolledStudents || 0).toLocaleString()}</td>
+                            <td>
+                              {program.annualIntake == null || program.annualIntake === ""
+                                ? "Not added"
+                                : Number(program.annualIntake).toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="college-program-empty">
+                    Course-wise enrollment has not been added yet.
+                  </p>
+                )}
+              </section>
               <OrganizationLocationMap
                 name={profile.name || "College"}
                 address={profile.location}
@@ -898,7 +1154,9 @@ function CollegeDashboard() {
               <h2>Companies Around You</h2>
 
               <p>
-                Discover companies and their current opportunities
+                {hasCollegePrograms
+                  ? "Ranked by fit to your listed programs and active opportunities."
+                  : "Add courses to your college profile to see program-fit recommendations."}
               </p>
             </div>
 
@@ -933,6 +1191,17 @@ function CollegeDashboard() {
                 <p className="company-industry">
                   {company.industry}
                 </p>
+                {hasCollegePrograms && company.recommendation.score > 0 && (
+                  <div className="company-program-fit">
+                    <strong>{company.recommendation.score}% program fit</strong>
+                    <span>
+                      {company.recommendation.matchedProgram}
+                      {company.recommendation.signals.length > 0
+                        ? ` · ${company.recommendation.signals.join(", ")}`
+                        : ""}
+                    </span>
+                  </div>
+                )}
 
                 <p className="company-location">
                   📍 {company.location} • {company.distance}
@@ -1131,10 +1400,23 @@ function CollegeDashboard() {
                         ? "Sent to company"
                         : request.status}
                 </span>
+                {request.status === "accepted" && (request.adminStatus || "approved") === "approved" && (
+                  <>
+                    <DriveCollaborationPanel key={`collaboration-${request.id}`} driveRequestId={request.id} />
+                    <DriveRecruitmentTracker key={`recruitment-${request.id}`} driveRequestId={request.id} />
+                  </>
+                )}
               </article>
             ))}
           </div>
         </section>
+
+        <StudentTalentPortal accountType="college" />
+        <StudentInternshipsPortal accountType="college" />
+        <IndustryMentorshipPortal accountType="college" />
+        <IndustryEventsPortal accountType="college" />
+        <DigitalMouPortal accountType="college" />
+        <RecruitmentAnalyticsDashboard accountType="college" />
 
         <section className="college-listing-reports-section company-report-section" id="company-reports">
           <div className="section-top">

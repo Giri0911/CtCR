@@ -11,10 +11,17 @@ function Register() {
   const [location, setLocation] = useState("");
   const [tier, setTier] = useState("Tier 2");
   const [geoLocation, setGeoLocation] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const navigate = useNavigate();
 
   const [registrationError, setRegistrationError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const passwordChecks = {
+    length: password.length >= 8,
+    letter: /[A-Za-z]/.test(password),
+    number: /\d/.test(password)
+  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -26,7 +33,7 @@ function Register() {
         accountType: role,
         organizationName: name,
         email,
-        password: e.currentTarget.elements.password.value,
+        password,
         location,
         collegeTier: role === "college" ? tier : null,
         geoLocation: role === "college" ? geoLocation : null,
@@ -48,7 +55,7 @@ function Register() {
   };
 
   return (
-    <div className="auth-page">
+    <div className="auth-page" id="main-content">
       <div className="auth-box">
 
         <h1>CampusXCompany</h1>
@@ -119,12 +126,34 @@ function Register() {
 
           <label>Password</label>
 
-          <input
-            type="password"
-            name="password"
-            placeholder="Create password"
-            required
-          />
+          <div className="auth-password-field">
+            <input
+              type={showPassword ? "text" : "password"}
+              name="password"
+              placeholder="Create password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              minLength={8}
+              required
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((current) => !current)}
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+          {password && (
+            <div className="password-strength" aria-live="polite">
+              <span className={passwordChecks.length ? "met" : ""}>8+ characters</span>
+              <span className={passwordChecks.letter ? "met" : ""}>Letter</span>
+              <span className={passwordChecks.number ? "met" : ""}>Number</span>
+            </div>
+          )}
 
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Creating account..." : "Create Account"}

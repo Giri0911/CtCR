@@ -1,6 +1,6 @@
  "use client";
 
-import { Link, useLocation, useSearchParams } from "../next-router-compat.jsx";
+import { Link, LogoutLink, useLocation, useSearchParams } from "../next-router-compat.jsx";
 import NotificationCenter from "./NotificationCenter.jsx";
 
 function loadCollegeName() {
@@ -28,6 +28,10 @@ export function CollegePortalSidebar() {
   const isJobs = location.pathname === "/opportunities" && opportunityType === "Job";
   const isInternships = location.pathname === "/opportunities" && opportunityType === "Internship";
   const isAllOpportunities = location.pathname === "/opportunities" && !isJobs && !isInternships && !isSaved;
+  const isStudentPassports = location.hash === "#student-passports";
+  const isStudentInternships = location.hash === "#student-internships";
+  const isMentorship = location.hash === "#industry-mentorship";
+  const isIndustryEvents = location.hash === "#industry-events";
 
   return (
     <aside className="sidebar">
@@ -45,9 +49,16 @@ export function CollegePortalSidebar() {
         <Link className={isDriveRequests ? "active-menu" : ""} to="/college#drive-requests">Drive Requests</Link>
         <Link className={isListingReports ? "active-menu" : ""} to="/college#listing-reports">My Listing Reports</Link>
         <Link className={isCompanyReports ? "active-menu" : ""} to="/college#company-reports">Report a Company</Link>
+        <p className="menu-title">LATEST FEATURES</p>
+        <Link className={isStudentPassports ? "active-menu" : ""} to="/college#student-passports">Student Passports</Link>
+        <Link className={isStudentInternships ? "active-menu" : ""} to="/college#student-internships">Internships</Link>
+        <Link className={isMentorship ? "active-menu" : ""} to="/college#industry-mentorship">Mentorship</Link>
+        <Link className={isIndustryEvents ? "active-menu" : ""} to="/college#industry-events">Events & Workshops</Link>
+        <Link to="/verify-certificate">Verify Certificate</Link>
         <p className="menu-title">ACCOUNT</p>
         <Link className={isProfile ? "active-menu" : ""} to="/college/college-profile">College Profile</Link>
-        <Link to="/">Logout</Link>
+        <Link to="/account">Account Security</Link>
+        <LogoutLink>Logout</LogoutLink>
       </nav>
     </aside>
   );

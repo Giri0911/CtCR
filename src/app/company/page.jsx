@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import CompanyDashboard from "../../legacy-pages/companyDashboard.jsx";
+import ProtectedRoute from "../../components/ProtectedRoute.jsx";
 
 export default function Page() {
-  return <Suspense fallback={null}><CompanyDashboard /></Suspense>;
+  return <ProtectedRoute accountType="company"><Suspense fallback={null}><CompanyDashboard /></Suspense></ProtectedRoute>;
 }

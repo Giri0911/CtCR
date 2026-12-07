@@ -1,9 +1,11 @@
  "use client";
 
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "../next-router-compat.jsx";
+import { Link, LogoutLink, useSearchParams } from "../next-router-compat.jsx";
 import { hydrateOpportunities, isOpportunityActive, isOpportunityExpired } from "../Data/opportunities.js";
 import { hydrateOpportunityReports, saveOpportunityReports } from "../Data/opportunityReports.js";
+import { getCollegeProgramNames, matchOpportunityToCollege } from "../Data/recommendations.js";
+import { useHydrationReady } from "../hooks/useHydrationReady.js";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout.jsx";
 import NotificationCenter from "../components/NotificationCenter.jsx";
 import { api } from "../api/client.js";
@@ -19,10 +21,12 @@ function loadReporterProfile() {
     const profile = JSON.parse(localStorage.getItem("collegeProfile") || "{}");
     return {
       name: typeof profile.name === "string" ? profile.name.trim() : "",
-      email: typeof profile.email === "string" ? profile.email.trim().toLowerCase() : ""
+      email: typeof profile.email === "string" ? profile.email.trim().toLowerCase() : "",
+      programEnrollments: Array.isArray(profile.programEnrollments) ? profile.programEnrollments : [],
+      academicPrograms: typeof profile.academicPrograms === "string" ? profile.academicPrograms : ""
     };
   } catch {
-    return { name: "", email: "" };
+    return { name: "", email: "", programEnrollments: [], academicPrograms: "" };
   }
 }
 
@@ -35,6 +39,19 @@ function loadCompanyName() {
   } catch {
     return "Company workspace";
   }
+}
+
+function OpportunityProgramFit({ match }) {
+  if (!match || match.score <= 0) return null;
+  return (
+    <div className="opportunity-program-fit">
+      <strong>{match.score}% program match</strong>
+      <span>
+        {match.matchedProgram}
+        {match.signals.length > 0 ? ` · ${match.signals.join(", ")}` : ""}
+      </span>
+    </div>
+  );
 }
 
 function Opportunities() {
@@ -53,6 +70,7 @@ function Opportunities() {
   const [reportFeedback, setReportFeedback] = useState({});
   const [reports, setReports] = useState([]);
   const [savedOpportunityIds, setSavedOpportunityIds] = useState([]);
+  const recommendationsReady = useHydrationReady();
   const collegeReporter = loadReporterProfile();
   useEffect(() => {
     Promise.all([hydrateOpportunities(), hydrateOpportunityReports()])
@@ -155,6 +173,14 @@ function Opportunities() {
       )
       .map((report) => String(report.opportunityId))
   );
+  const hasCollegePrograms =
+    recommendationsReady && getCollegeProgramNames(collegeReporter).length > 0;
+  const opportunityMatches = new Map(
+    opportunities.map((item) => [
+      String(item.id),
+      matchOpportunityToCollege(item, collegeReporter)
+    ])
+  );
   const locations = [...new Set(opportunities.map((item) => item.location).filter(Boolean))].sort();
   const filteredOpportunities = opportunities.filter((item) => {
     const matchesType = type === "All" || item.type === type;
@@ -171,6 +197,12 @@ function Opportunities() {
 
     return matchesType && matchesLocation && matchesSearch && matchesVerification && matchesSaved && matchesAvailability;
   }).sort((first, second) => {
+    if (sort === "Best match") {
+      const scoreDifference =
+        (opportunityMatches.get(String(second.id))?.score || 0) -
+        (opportunityMatches.get(String(first.id))?.score || 0);
+      if (scoreDifference !== 0) return scoreDifference;
+    }
     if (sort === "Closing soon") {
       return (first.expiryDate || "9999-12-31").localeCompare(second.expiryDate || "9999-12-31");
     }
@@ -200,9 +232,16 @@ function Opportunities() {
             <Link to="/company#job-vacancies">Job Vacancies</Link>
             <Link to="/company#internships">Internships</Link>
             <Link to="/company#drive-requests">Drive Requests</Link>
+            <p className="company-menu-title">LATEST FEATURES</p>
+            <Link to="/company#student-passports">Student Talent</Link>
+            <Link to="/company#student-internships">Internships</Link>
+            <Link to="/company#industry-mentorship">Mentorship</Link>
+            <Link to="/company#industry-events">Events & Workshops</Link>
+            <Link to="/verify-certificate">Verify Certificate</Link>
             <p className="company-menu-title">ACCOUNT</p>
             <Link to="/company#company-profile">Company Profile</Link>
-            <Link to="/">Logout</Link>
+            <Link to="/account">Account security</Link>
+            <LogoutLink>Logout</LogoutLink>
           </nav>
         </aside>
       )}
@@ -295,6 +334,7 @@ function Opportunities() {
         <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort opportunities">
           <option>Newest</option>
           <option>Closing soon</option>
+          {!returnToCompanyDashboard && hasCollegePrograms && <option>Best match</option>}
         </select>
         <label>
           <input
@@ -305,6 +345,22 @@ function Opportunities() {
           Verified only
         </label>
       </section>
+
+      {!returnToCompanyDashboard && (
+        <aside className="program-match-note">
+          {hasCollegePrograms ? (
+            <>
+              <strong>Course-based recommendations</strong>
+              <span>Scores compare your saved programs with role titles, skills, eligibility, and descriptions. They are advisory keyword matches, not AI decisions.</span>
+            </>
+          ) : (
+            <>
+              <strong>Get program-fit recommendations</strong>
+              <span>Add your courses in the <Link to="/college#college-profile">college profile</Link> to see match scores and sort by best fit.</span>
+            </>
+          )}
+        </aside>
+      )}
 
       <p className="opportunities-count">{filteredOpportunities.length} opportunities</p>
       {savedOpportunityIds.length > 0 && (
@@ -324,6 +380,11 @@ function Opportunities() {
         <section className="opportunities-grid" aria-label="Available opportunities">
           {filteredOpportunities.map((item) => (
             <article className="opportunity-card" key={item.id}>
+              <OpportunityProgramFit
+                match={!returnToCompanyDashboard && hasCollegePrograms
+                  ? opportunityMatches.get(String(item.id))
+                  : null}
+              />
               <div className="opportunity-card-heading">
                 <span className={item.type === "Job" ? "job-label" : "internship-label"}>
                   {item.type}

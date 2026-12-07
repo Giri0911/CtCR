@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { defaultOpportunities, hydrateOpportunities, isOpportunityActive } from "./Data/opportunities.js";
 import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
 import { hydrateOrganizationReports, saveOrganizationReports } from "./Data/organizationReports.js";
+import { api } from "./api/client.js";
 import CollegePortalLayout from "./components/CollegePortalLayout.jsx";
 
 const today = new Date();
@@ -88,12 +89,16 @@ function CompanyDirectory() {
   const [location, setLocation] = useState("All Locations");
   const [industry, setIndustry] = useState("All Industries");
   const [selectedCompany, setSelectedCompany] = useState(null);
+  const [comparisonCompanyIds, setComparisonCompanyIds] = useState([]);
+  const [showCompanyComparison, setShowCompanyComparison] = useState(false);
+  const [comparisonFeedback, setComparisonFeedback] = useState("");
   const [organizationReports, setOrganizationReports] = useState([]);
   const [opportunities, setOpportunities] = useState(defaultOpportunities);
   const [driveRequests, setDriveRequests] = useState([]);
-  const [reporterName, setReporterName] = useState("");
+  const [companyReviews, setCompanyReviews] = useState([]);
+  const [reviewsLoadError, setReviewsLoadError] = useState("");
+  const reporterName = loadCollegeReporter();
   useEffect(() => {
-    setReporterName(loadCollegeReporter());
     Promise.all([hydrateOpportunities(), hydrateOrganizationReports(), hydrateDriveRequests()])
       .then(([nextOpportunities, nextReports, nextDriveRequests]) => {
         setOrganizationReports(nextReports);
@@ -102,23 +107,92 @@ function CompanyDirectory() {
       })
       .catch((error) => console.error("Unable to hydrate directory data.", error));
   }, []);
+  useEffect(() => {
+    api.getCompanyReviews()
+      .then(setCompanyReviews)
+      .catch((error) => {
+        console.error("Unable to load company reviews.", error);
+        setReviewsLoadError(error.message);
+      });
+  }, []);
   const [reportFeedback, setReportFeedback] = useState("");
   const [reportingCompanyId, setReportingCompanyId] = useState(null);
   const [driveRequestCompanyId, setDriveRequestCompanyId] = useState(null);
   const [driveRequestFeedback, setDriveRequestFeedback] = useState("");
+  const [reviewTarget, setReviewTarget] = useState("");
+  const [reviewFeedback, setReviewFeedback] = useState("");
+  const getCompanyRatingSummary = (companyName) => {
+    const reviews = companyReviews.filter((review) => review.company === companyName);
+    if (reviews.length === 0) return null;
+    const average = reviews.reduce((total, review) => total + Number(review.rating), 0) / reviews.length;
+    return { average, count: reviews.length };
+  };
+  const selectedCompanyReviews = selectedCompany
+    ? companyReviews.filter((review) => review.company === selectedCompany.name)
+    : [];
+  const selectedCompanyRatingSummary = selectedCompany
+    ? getCompanyRatingSummary(selectedCompany.name)
+    : null;
+  const eligibleDriveRequests = selectedCompany
+    ? driveRequests.filter((request) =>
+        request.company === selectedCompany.name &&
+        request.college === reporterName &&
+        request.status === "accepted" &&
+        (request.adminStatus || "approved") === "approved" &&
+        request.date &&
+        request.date <= MIN_DRIVE_DATE
+      )
+    : [];
+
+  const submitDriveReview = async (event) => {
+    event.preventDefault();
+    if (!reviewTarget) return;
+    const formData = new FormData(event.currentTarget);
+    try {
+      const review = await api.submitDriveReview(reviewTarget, {
+        rating: Number(formData.get("rating")),
+        feedback: String(formData.get("feedback") || "").trim()
+      });
+      setCompanyReviews((current) => [review, ...current]);
+      setReviewTarget("");
+      setReviewFeedback("Your verified collaboration review has been submitted.");
+    } catch (error) {
+      setReviewFeedback(error.message);
+    }
+  };
+
   const hasPendingReport = (companyName) => organizationReports.some((report) =>
     report.organizationName === companyName &&
     report.reportedBy === (reporterName || "College representative") &&
     report.status === "pending"
   );
+  const getActiveVerifiedOpportunities = (companyName) => opportunities.filter(
+    (item) =>
+      item.company === companyName &&
+      item.verified &&
+      isOpportunityActive(item)
+  );
   const selectedOpportunities = selectedCompany
-    ? opportunities.filter(
-        (item) =>
-          item.company === selectedCompany.name &&
-          item.verified &&
-          isOpportunityActive(item)
-      )
+    ? getActiveVerifiedOpportunities(selectedCompany.name)
     : [];
+  const selectedComparisonCompanies = comparisonCompanyIds
+    .map((companyId) => companies.find((company) => company.id === companyId))
+    .filter(Boolean);
+
+  const toggleCompanyComparison = (companyId) => {
+    setComparisonFeedback("");
+    if (comparisonCompanyIds.includes(companyId)) {
+      const nextCompanyIds = comparisonCompanyIds.filter((id) => id !== companyId);
+      setComparisonCompanyIds(nextCompanyIds);
+      if (nextCompanyIds.length < 2) setShowCompanyComparison(false);
+      return;
+    }
+    if (comparisonCompanyIds.length >= 3) {
+      setComparisonFeedback("Compare up to three companies at a time.");
+      return;
+    }
+    setComparisonCompanyIds([...comparisonCompanyIds, companyId]);
+  };
 
   const filteredCompanies = companies.filter((company) => {
 
@@ -274,6 +348,120 @@ function CompanyDirectory() {
 
       </div>
 
+      <section className="company-comparison-controls" aria-label="Company comparison">
+        <p>Select 2 or 3 companies to compare verification, location, industries, and active listings.</p>
+        <div>
+          <span>{selectedComparisonCompanies.length} of 3 selected</span>
+          <button
+            type="button"
+            onClick={() => setShowCompanyComparison((current) => !current)}
+            disabled={selectedComparisonCompanies.length < 2}
+          >
+            {showCompanyComparison ? "Hide comparison" : "Compare selected"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setComparisonCompanyIds([]);
+              setShowCompanyComparison(false);
+              setComparisonFeedback("");
+            }}
+            disabled={selectedComparisonCompanies.length === 0}
+          >
+            Clear
+          </button>
+        </div>
+        {comparisonFeedback && <span className="company-comparison-feedback" role="status">{comparisonFeedback}</span>}
+      </section>
+
+      {showCompanyComparison && selectedComparisonCompanies.length >= 2 && (
+        <section className="company-comparison-panel" aria-labelledby="company-comparison-title">
+          <h2 id="company-comparison-title">Company comparison</h2>
+          <div className="company-comparison-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Compare</th>
+                  {selectedComparisonCompanies.map((company) => (
+                    <th scope="col" key={company.id}>{company.name}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Industry</th>
+                  {selectedComparisonCompanies.map((company) => <td key={company.id}>{company.industry}</td>)}
+                </tr>
+                <tr>
+                  <th scope="row">Location</th>
+                  {selectedComparisonCompanies.map((company) => (
+                    <td key={company.id}>{company.location} · {company.distance}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Verification</th>
+                  {selectedComparisonCompanies.map((company) => (
+                    <td key={company.id}>
+                      <span className={company.verified ? "directory-verified" : "directory-pending"}>
+                        {company.verified ? "Verified" : "Under review"}
+                      </span>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">College reviews</th>
+                  {selectedComparisonCompanies.map((company) => {
+                    const summary = getCompanyRatingSummary(company.name);
+                    return (
+                      <td key={company.id}>
+                        {summary ? `${summary.average.toFixed(1)} / 5 · ${summary.count} reviews` : "No verified reviews"}
+                      </td>
+                    );
+                  })}
+                </tr>
+                <tr>
+                  <th scope="row">Active jobs</th>
+                  {selectedComparisonCompanies.map((company) => (
+                    <td key={company.id}>
+                      {getActiveVerifiedOpportunities(company.name)
+                        .filter((item) => item.type === "Job")
+                        .length}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Active internships</th>
+                  {selectedComparisonCompanies.map((company) => (
+                    <td key={company.id}>
+                      {getActiveVerifiedOpportunities(company.name)
+                        .filter((item) => item.type === "Internship")
+                        .length}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Available opportunities</th>
+                  {selectedComparisonCompanies.map((company) => {
+                    const activeListings = getActiveVerifiedOpportunities(company.name);
+                    return (
+                      <td key={company.id}>
+                        {activeListings.length > 0 ? (
+                          <ul>
+                            {activeListings.map((item) => (
+                              <li key={item.id}>{item.type}: {item.title}</li>
+                            ))}
+                          </ul>
+                        ) : "No active verified listings"}
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Company Cards */}
 
       {filteredCompanies.length > 0 ? (
@@ -321,6 +509,17 @@ function CompanyDirectory() {
                 {company.description}
               </p>
 
+              {(() => {
+                const summary = getCompanyRatingSummary(company.name);
+                return (
+                  <p className="company-rating-summary">
+                    {summary
+                      ? `★ ${summary.average.toFixed(1)} / 5 · ${summary.count} verified ${summary.count === 1 ? "review" : "reviews"}`
+                      : "No verified collaboration reviews yet"}
+                  </p>
+                );
+              })()}
+
               <div className="directory-location-row">
 
                 <span>
@@ -337,18 +536,14 @@ function CompanyDirectory() {
 
                 <div>
                   <strong>
-                    {opportunities.filter(
-                      (item) => item.company === company.name && item.type === "Job" && item.verified && isOpportunityActive(item)
-                    ).length}
+                    {getActiveVerifiedOpportunities(company.name).filter((item) => item.type === "Job").length}
                   </strong>
                   <span>Jobs</span>
                 </div>
 
                 <div>
                   <strong>
-                    {opportunities.filter(
-                      (item) => item.company === company.name && item.type === "Internship" && item.verified && isOpportunityActive(item)
-                    ).length}
+                    {getActiveVerifiedOpportunities(company.name).filter((item) => item.type === "Internship").length}
                   </strong>
                   <span>Internships</span>
                 </div>
@@ -357,6 +552,14 @@ function CompanyDirectory() {
 
               <div className="directory-card-actions">
                 <button
+                  className="directory-compare-button"
+                  type="button"
+                  aria-pressed={comparisonCompanyIds.includes(company.id)}
+                  onClick={() => toggleCompanyComparison(company.id)}
+                >
+                  {comparisonCompanyIds.includes(company.id) ? "Selected to compare" : "Compare"}
+                </button>
+                <button
                   className="view-company-btn"
                   type="button"
                   onClick={() => {
@@ -364,6 +567,8 @@ function CompanyDirectory() {
                     setReportingCompanyId(null);
                     setDriveRequestFeedback("");
                     setDriveRequestCompanyId(null);
+                    setReviewTarget("");
+                    setReviewFeedback("");
                     setSelectedCompany(company);
                   }}
                 >
@@ -377,6 +582,8 @@ function CompanyDirectory() {
                     setReportingCompanyId(null);
                     setDriveRequestFeedback("");
                     setDriveRequestCompanyId(company.id);
+                    setReviewTarget("");
+                    setReviewFeedback("");
                     setSelectedCompany(company);
                   }}
                 >
@@ -414,6 +621,7 @@ function CompanyDirectory() {
             setSelectedCompany(null);
             setReportingCompanyId(null);
             setDriveRequestCompanyId(null);
+            setReviewTarget("");
           }}
         >
 
@@ -429,6 +637,7 @@ function CompanyDirectory() {
                 setSelectedCompany(null);
                 setReportingCompanyId(null);
                 setDriveRequestCompanyId(null);
+                setReviewTarget("");
               }}
             >
               ×
@@ -498,6 +707,92 @@ function CompanyDirectory() {
               </div>
 
             </div>
+
+            <section className="company-reputation" aria-labelledby="company-reputation-title">
+              <div className="company-reputation-heading">
+                <div>
+                  <h3 id="company-reputation-title">Verified collaboration reviews</h3>
+                  <p>Only colleges with an accepted, completed campus drive can submit a review.</p>
+                </div>
+                {selectedCompanyRatingSummary && (
+                  <strong>
+                    {selectedCompanyRatingSummary.average.toFixed(1)} / 5
+                    <span>{selectedCompanyRatingSummary.count} reviews</span>
+                  </strong>
+                )}
+              </div>
+              {reviewsLoadError && (
+                <p className="company-review-message error" role="alert">
+                  Reviews are temporarily unavailable: {reviewsLoadError}
+                </p>
+              )}
+              {selectedCompanyReviews.length > 0 ? (
+                <div className="company-review-list">
+                  {selectedCompanyReviews.slice(0, 5).map((review) => (
+                    <article className="company-review" key={review.driveRequestId}>
+                      <div>
+                        <strong>{review.college}</strong>
+                        <span>{"★".repeat(Number(review.rating))}{"☆".repeat(5 - Number(review.rating))} · {Number(review.rating)} / 5</span>
+                      </div>
+                      {review.feedback && <p>{review.feedback}</p>}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="company-review-empty">No completed-drive reviews yet.</p>
+              )}
+              {eligibleDriveRequests.length > 0 && (
+                <div className="company-review-eligibility">
+                  <h4>Your completed campus drives</h4>
+                  {eligibleDriveRequests.map((request) => {
+                    const existingReview = selectedCompanyReviews.find(
+                      (review) => String(review.driveRequestId) === String(request.id)
+                    );
+                    return (
+                      <div className="company-review-drive" key={request.id}>
+                        <span>{request.date} · {request.students} expected students</span>
+                        {existingReview ? (
+                          <strong>Review submitted</strong>
+                        ) : reviewTarget === String(request.id) ? (
+                          <form onSubmit={submitDriveReview}>
+                            <label>
+                              Your rating
+                              <select name="rating" defaultValue="" required>
+                                <option value="" disabled>Select 1–5</option>
+                                <option value="5">5 — Excellent</option>
+                                <option value="4">4 — Good</option>
+                                <option value="3">3 — Okay</option>
+                                <option value="2">2 — Poor</option>
+                                <option value="1">1 — Very poor</option>
+                              </select>
+                            </label>
+                            <label>
+                              Feedback <span>(optional)</span>
+                              <textarea name="feedback" rows="3" maxLength="1000" />
+                            </label>
+                            <div>
+                              <button type="submit">Submit review</button>
+                              <button type="button" onClick={() => setReviewTarget("")}>Cancel</button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewFeedback("");
+                              setReviewTarget(String(request.id));
+                            }}
+                          >
+                            Leave a review
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {reviewFeedback && <p className="company-review-message" role="status">{reviewFeedback}</p>}
+            </section>
 
             <div className="modal-opportunities">
 

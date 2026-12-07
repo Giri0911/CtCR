@@ -1,12 +1,10 @@
+"use client";
+
 import "./App.css";
+import { useEffect, useState } from "react";
 
 import { Link } from "./next-router-compat.jsx";
-
-const proofItems = [
-  { value: "2.8k+", label: "students matched" },
-  { value: "310", label: "active employers" },
-  { value: "94%", label: "engagement rate" }
-];
+import { api } from "./api/client.js";
 
 const featureCards = [
   {
@@ -30,8 +28,29 @@ const featureCards = [
 ];
 
 function Home() {
+  const [proofItems, setProofItems] = useState([
+    { value: "—", label: "colleges connected" },
+    { value: "—", label: "active employers" },
+    { value: "—", label: "verified opportunities" }
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    api.getPlatformSummary()
+      .then((summary) => {
+        if (!active) return;
+        setProofItems([
+          { value: summary.collegeCount?.toLocaleString?.() || "0", label: "colleges connected" },
+          { value: summary.companyCount?.toLocaleString?.() || "0", label: "active employers" },
+          { value: summary.opportunityCount?.toLocaleString?.() || "0", label: "verified opportunities" }
+        ]);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   return (
-    <main className="home-page">
+    <main className="home-page" id="main-content">
       <header className="home-header">
         <Link className="home-brand" to="/" aria-label="CampusXCompany home">
           Campus<span>XCompany</span>

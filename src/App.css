@@ -3107,6 +3107,189 @@ body {
   grid-column: 1 / -1;
 }
 
+.college-programs-editor {
+  align-self: stretch;
+  padding: 16px;
+  border: 1px solid #e4eaf0;
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+
+.college-programs-editor-heading,
+.college-programs-overview-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.college-programs-editor-heading h3,
+.college-programs-overview-heading h3 {
+  margin: 0;
+  color: #243b55;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.college-programs-editor-heading p,
+.college-programs-overview-heading p,
+.college-program-empty {
+  margin: 5px 0 0;
+  color: #718094;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.college-program-add {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid #cfe0dc;
+  border-radius: 7px;
+  background: #f5faf8;
+  color: #286c5d;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.college-program-add:hover:not(:disabled) {
+  border-color: #9dc2b8;
+  background: #edf7f4;
+}
+
+.college-program-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.college-program-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.college-program-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) repeat(2, minmax(0, 0.9fr)) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e7edf2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.college-program-row label {
+  min-width: 0;
+}
+
+.college-program-row label > span {
+  color: #65758a;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.college-program-row select {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #dce4ed;
+  border-radius: 8px;
+  background: #fff;
+  color: #26364d;
+  font: inherit;
+  font-size: 12px;
+}
+
+.college-program-remove {
+  min-height: 34px;
+  padding: 7px 9px;
+  border: 1px solid #eadcdb;
+  border-radius: 7px;
+  background: #fff;
+  color: #9b514d;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.college-program-remove:hover {
+  border-color: #d7b6b3;
+  background: #fff8f7;
+}
+
+.college-profile-error {
+  margin: 0;
+  color: #a53a35;
+  font-size: 12px;
+}
+
+.college-programs-overview {
+  margin-top: 17px;
+  padding: 16px;
+  border: 1px solid #e6ebf0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.college-programs-overview-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.college-programs-overview-heading > span {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: #eef5f3;
+  color: #347868;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.college-program-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e7edf2;
+  border-radius: 8px;
+}
+
+.college-program-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.college-program-table th,
+.college-program-table td {
+  padding: 11px 12px;
+  border-bottom: 1px solid #edf1f4;
+  color: #40536a;
+  font-size: 11px;
+}
+
+.college-program-table th {
+  background: #f7f9fa;
+  color: #6a7889;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+}
+
+.college-program-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.college-program-table td:first-child {
+  color: #243b55;
+  font-weight: 600;
+}
+
 .college-profile-edit,
 .college-profile-save {
   min-height: 40px;
@@ -3295,8 +3478,28 @@ body {
     grid-template-columns: 1fr;
   }
 
+  .college-program-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .college-program-row label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .college-program-remove {
+    justify-self: end;
+  }
+
   .college-profile-save {
     width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .college-programs-editor-heading,
+  .college-programs-overview-heading {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 
