@@ -8478,6 +8478,7 @@ textarea::placeholder {
 
 .company-dashboard .company-opportunities-section {
   margin-top: 29px;
+  padding: 18px;
   scroll-margin-top: 20px;
 }
 
@@ -8944,6 +8945,10 @@ textarea::placeholder {
 
   .company-dashboard .company-form-card {
     scroll-margin-top: 72px;
+  }
+
+  .company-dashboard .company-opportunities-section {
+    padding: 14px;
   }
 
   .company-dashboard .form-grid {

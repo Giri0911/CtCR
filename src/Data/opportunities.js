@@ -84,6 +84,12 @@ export const defaultOpportunities = [
 const STORAGE_KEY = "opportunities";
 import { api } from "../api/client.js";
 
+export const OPPORTUNITY_TYPES = ["Job", "Internship", "Part-Time", "Freelance"];
+
+export function isInternshipOpportunity(type) {
+  return type === "Internship";
+}
+
 export function loadOpportunities() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);

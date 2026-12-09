@@ -297,8 +297,7 @@ const dataTableNames = {
     verificationRequests: "VerificationRequests",
     opportunityReports: "OpportunityReports",
     organizationReports: "OrganizationReports",
-    savedOpportunities: "SavedOpportunities",
-    notificationPreferences: "NotificationPreferences"
+    savedOpportunities: "SavedOpportunities"
 };
 
 function getDataTable(resource) {
@@ -325,6 +324,15 @@ function toOpportunityRow(item) {
     };
 }
 
+function dateToInputValue(value) {
+    if (!value) return "";
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? "" : value.toISOString().slice(0, 10);
+    }
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value));
+    return match ? match[1] : "";
+}
+
 function fromOpportunityRow(row) {
     return {
       id: row.ExternalId || row.OpportunityId,
@@ -339,7 +347,7 @@ function fromOpportunityRow(row) {
       description: row.Description || undefined,
       eligibility: row.Eligibility || undefined,
       skills: JSON.parse(row.SkillsJson || "[]"),
-      expiryDate: row.ExpiryDate ? String(row.ExpiryDate).slice(0, 10) : "",
+      expiryDate: dateToInputValue(row.ExpiryDate),
       status: row.Status,
       verified: Boolean(row.IsVerified),
       createdAt: row.CreatedAt,
@@ -1390,6 +1398,139 @@ app.get("/api/recruitment-analytics", requireAuth, async (req, res) => {
     });
   } catch (error) {
     sendServerError(res, error, "Unable to load recruitment analytics.");
+  }
+});
+
+app.get("/api/market-demand", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot view market demand trends." });
+  }
+
+  try {
+    const pool = await getPool();
+    const activeOpportunityFilter = `
+      o.Status = N'verified' AND o.IsVerified = 1
+      AND (o.ExpiryDate IS NULL OR o.ExpiryDate >= CONVERT(date, SYSUTCDATETIME()))
+    `;
+
+    const [summaryResult, rolesResult, industriesResult, topSkillsResult, skillsResult, departmentsResult] = await Promise.all([
+      pool.request().query(`
+        SELECT COUNT(*) AS activeListings,
+          COALESCE(SUM(o.Openings), 0) AS activeOpenings,
+          COUNT(CASE WHEN o.OpportunityType = N'Job' THEN 1 END) AS activeJobs,
+        COUNT(CASE WHEN o.OpportunityType = N'Internship' THEN 1 END) AS activeInternships,
+        COUNT(CASE WHEN o.OpportunityType = N'Part-Time' THEN 1 END) AS activePartTime,
+        COUNT(CASE WHEN o.OpportunityType = N'Freelance' THEN 1 END) AS activeFreelance
+        FROM dbo.Opportunities o
+        WHERE ${activeOpportunityFilter}
+      `),
+      pool.request().query(`
+        SELECT TOP (6) o.Title AS name, o.OpportunityType AS type,
+          COUNT(*) AS listings, SUM(o.Openings) AS openings
+        FROM dbo.Opportunities o
+        WHERE ${activeOpportunityFilter}
+        GROUP BY o.Title, o.OpportunityType
+        ORDER BY SUM(o.Openings) DESC, COUNT(*) DESC, o.Title
+      `),
+      pool.request().query(`
+        SELECT TOP (6) COALESCE(company.Industry, N'Unspecified') AS name,
+          COUNT(*) AS listings, SUM(o.Openings) AS openings
+        FROM dbo.Opportunities o
+        OUTER APPLY (
+          SELECT TOP (1) NULLIF(LTRIM(RTRIM(c.Industry)), N'') AS Industry
+          FROM dbo.Companies c
+          WHERE LOWER(c.CompanyName) = LOWER(o.CompanyName)
+          ORDER BY c.UpdatedAt DESC
+        ) company
+        WHERE ${activeOpportunityFilter}
+        GROUP BY COALESCE(company.Industry, N'Unspecified')
+        ORDER BY SUM(o.Openings) DESC, COUNT(*) DESC, name
+      `),
+      pool.request().query(`
+        SELECT TOP (8) MIN(LTRIM(RTRIM(skill.value))) AS name,
+          COUNT(DISTINCT o.OpportunityId) AS listings
+        FROM dbo.Opportunities o
+        CROSS APPLY OPENJSON(
+          CASE WHEN ISJSON(o.SkillsJson) = 1 THEN o.SkillsJson ELSE N'[]' END
+        ) skill
+        WHERE ${activeOpportunityFilter}
+          AND skill.[type] = 1
+          AND LEN(LTRIM(RTRIM(skill.value))) > 0
+        GROUP BY LOWER(LTRIM(RTRIM(skill.value)))
+        ORDER BY COUNT(DISTINCT o.OpportunityId) DESC, name
+      `),
+      pool.request().query(`
+        WITH SkillDemand AS (
+          SELECT MIN(LTRIM(RTRIM(skill.value))) AS name,
+            COUNT(DISTINCT CASE WHEN ${activeOpportunityFilter} THEN o.OpportunityId END) AS activeListings,
+            COUNT(DISTINCT CASE
+              WHEN o.CreatedAt >= DATEADD(day, -90, SYSUTCDATETIME()) THEN o.OpportunityId
+            END) AS recentListings,
+            COUNT(DISTINCT CASE
+              WHEN o.CreatedAt >= DATEADD(day, -180, SYSUTCDATETIME())
+                AND o.CreatedAt < DATEADD(day, -90, SYSUTCDATETIME()) THEN o.OpportunityId
+            END) AS previousListings
+          FROM dbo.Opportunities o
+          CROSS APPLY OPENJSON(
+            CASE WHEN ISJSON(o.SkillsJson) = 1 THEN o.SkillsJson ELSE N'[]' END
+          ) skill
+          WHERE o.IsVerified = 1
+            AND o.Status IN (N'verified', N'closed')
+            AND (
+              (${activeOpportunityFilter})
+              OR o.CreatedAt >= DATEADD(day, -180, SYSUTCDATETIME())
+            )
+            AND skill.[type] = 1
+            AND LEN(LTRIM(RTRIM(skill.value))) > 0
+          GROUP BY LOWER(LTRIM(RTRIM(skill.value)))
+        )
+        SELECT TOP (8) name, activeListings, recentListings, previousListings
+        FROM SkillDemand
+        WHERE recentListings > previousListings AND recentListings >= 2
+        ORDER BY recentListings DESC, activeListings DESC, name
+      `),
+      pool.request().query(`
+        SELECT TOP (8) MIN(LTRIM(RTRIM(department.value))) AS name,
+          COUNT(DISTINCT company.CompanyName) AS companies,
+          COUNT(DISTINCT o.OpportunityId) AS listings
+        FROM dbo.Opportunities o
+        OUTER APPLY (
+          SELECT TOP (1) c.CompanyName, c.HiringDepartmentsJson
+          FROM dbo.Companies c
+          WHERE LOWER(c.CompanyName) = LOWER(o.CompanyName)
+          ORDER BY c.UpdatedAt DESC
+        ) company
+        CROSS APPLY OPENJSON(
+          CASE WHEN ISJSON(company.HiringDepartmentsJson) = 1
+            THEN company.HiringDepartmentsJson ELSE N'[]' END
+        ) department
+        WHERE ${activeOpportunityFilter}
+          AND department.[type] = 1
+          AND LEN(LTRIM(RTRIM(department.value))) > 0
+        GROUP BY LOWER(LTRIM(RTRIM(department.value)))
+        ORDER BY COUNT(DISTINCT company.CompanyName) DESC,
+          COUNT(DISTINCT o.OpportunityId) DESC, name
+      `)
+    ]);
+
+    const skills = skillsResult.recordset.map((skill) => ({
+      ...skill,
+      isNew: skill.previousListings === 0,
+      changePercent: skill.previousListings
+        ? Math.round(((skill.recentListings - skill.previousListings) / skill.previousListings) * 100)
+        : null
+    }));
+
+    res.json({
+      summary: summaryResult.recordset[0],
+      roles: rolesResult.recordset,
+      industries: industriesResult.recordset,
+      topSkills: topSkillsResult.recordset,
+      emergingSkills: skills,
+      hiringDepartments: departmentsResult.recordset
+    });
+  } catch (error) {
+    sendServerError(res, error, "Unable to load market demand trends.");
   }
 });
 
@@ -2835,6 +2976,783 @@ app.put("/api/student-internships/:id/status", requireAuth, async (req, res) => 
   }
 });
 
+const facultyCollaborationTypes = new Set([
+  "Faculty Development",
+  "Industry Training",
+  "Research Collaboration",
+  "Sponsored Work",
+  "Guest Lecture"
+]);
+
+app.get("/api/faculty-industry-collaborations", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot view faculty-industry collaborations." });
+  }
+  try {
+    const result = await (await getPool()).request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .query(`
+        SELECT c.FacultyIndustryCollaborationId AS id,
+          c.CollaborationType AS type, c.Title AS title, c.Description AS description,
+          c.OrganizerType AS organizerType, c.OrganizerEmail AS organizerEmail,
+          c.OrganizationName AS organizationName, c.ContactName AS contactName,
+          c.PreferredDate AS preferredDate, c.Duration AS duration,
+          c.Status AS status, c.CreatedAt AS createdAt,
+          CAST(CASE WHEN LOWER(c.OrganizerEmail) = LOWER(@email) THEN 1 ELSE 0 END AS bit) AS isOrganizer,
+          myResponse.Status AS myResponseStatus,
+          COALESCE((
+            SELECT r.FacultyIndustryCollaborationResponseId AS id,
+              r.ResponderType AS responderType,
+              r.ResponderOrganizationName AS organizationName,
+              r.Message AS message, r.Status AS status, r.CreatedAt AS createdAt
+            FROM dbo.FacultyIndustryCollaborationResponses r
+            WHERE r.FacultyIndustryCollaborationId = c.FacultyIndustryCollaborationId
+              AND (LOWER(c.OrganizerEmail) = LOWER(@email) OR LOWER(r.ResponderEmail) = LOWER(@email))
+            ORDER BY r.CreatedAt DESC
+            FOR JSON PATH
+          ), N'[]') AS responsesJson
+        FROM dbo.FacultyIndustryCollaborations c
+        OUTER APPLY (
+          SELECT TOP (1) r.Status
+          FROM dbo.FacultyIndustryCollaborationResponses r
+          WHERE r.FacultyIndustryCollaborationId = c.FacultyIndustryCollaborationId
+            AND LOWER(r.ResponderEmail) = LOWER(@email)
+        ) myResponse
+        WHERE LOWER(c.OrganizerEmail) = LOWER(@email)
+          OR (c.Status = N'open' AND c.OrganizerType <> @accountType)
+          OR myResponse.Status IS NOT NULL
+        ORDER BY c.CreatedAt DESC
+      `);
+    res.json(result.recordset.map((collaboration) => {
+      const { responsesJson, ...details } = collaboration;
+      return {
+        ...details,
+        preferredDate: dateToInputValue(details.preferredDate),
+        isOrganizer: Boolean(details.isOrganizer),
+        responses: JSON.parse(responsesJson || "[]")
+      };
+    }));
+  } catch (error) {
+    sendServerError(res, error, "Unable to load faculty-industry collaborations.");
+  }
+});
+
+app.post("/api/faculty-industry-collaborations", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot create faculty-industry collaborations." });
+  }
+  const type = req.body?.type;
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+  const contactName = typeof req.body?.contactName === "string" ? req.body.contactName.trim() : "";
+  const duration = readOptionalProfileText(req.body?.duration, "Duration", 120);
+  const preferredDate = req.body?.preferredDate || null;
+  if (!facultyCollaborationTypes.has(type) || !title || title.length > 200 ||
+      !description || description.length > 2000 || !contactName || contactName.length > 150) {
+    return res.status(400).json({ error: "Enter a collaboration type, title, contact, and description within the allowed lengths." });
+  }
+  if (duration.error) return res.status(400).json({ error: duration.error });
+  if (preferredDate != null) {
+    if (typeof preferredDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(preferredDate)) {
+      return res.status(400).json({ error: "Preferred date must use YYYY-MM-DD format." });
+    }
+    const parsedDate = new Date(`${preferredDate}T00:00:00.000Z`);
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== preferredDate) {
+      return res.status(400).json({ error: "Preferred date must be a valid calendar date." });
+    }
+  }
+
+  try {
+    const pool = await getPool();
+    const organizationTable = req.account.accountType === "college" ? "Colleges" : "Companies";
+    const organizationColumn = req.account.accountType === "college" ? "CollegeName" : "CompanyName";
+    const organizationResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`SELECT TOP (1) ${organizationColumn} AS organizationName FROM dbo.${organizationTable} WHERE LOWER(Email) = LOWER(@email)`);
+    const organizationName = organizationResult.recordset[0]?.organizationName;
+    if (!organizationName) return res.status(403).json({ error: "An organization profile is required to post a collaboration." });
+
+    const result = await pool.request()
+      .input("type", sql.NVarChar(40), type)
+      .input("title", sql.NVarChar(200), title)
+      .input("description", sql.NVarChar(2000), description)
+      .input("organizerType", sql.NVarChar(20), req.account.accountType)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("organization", sql.NVarChar(200), organizationName)
+      .input("contactName", sql.NVarChar(150), contactName)
+      .input("preferredDate", sql.Date, preferredDate)
+      .input("duration", sql.NVarChar(120), duration.value)
+      .query(`
+        INSERT INTO dbo.FacultyIndustryCollaborations
+          (CollaborationType, Title, Description, OrganizerType, OrganizerEmail,
+            OrganizationName, ContactName, PreferredDate, Duration)
+        OUTPUT INSERTED.FacultyIndustryCollaborationId AS id,
+          INSERTED.CollaborationType AS type, INSERTED.Title AS title,
+          INSERTED.Description AS description, INSERTED.OrganizerType AS organizerType,
+          INSERTED.OrganizationName AS organizationName, INSERTED.ContactName AS contactName,
+          INSERTED.PreferredDate AS preferredDate, INSERTED.Duration AS duration,
+          INSERTED.Status AS status, INSERTED.CreatedAt AS createdAt
+        VALUES (@type, @title, @description, @organizerType, @email,
+          @organization, @contactName, @preferredDate, @duration)
+      `);
+    res.status(201).json({
+      ...result.recordset[0],
+      preferredDate: dateToInputValue(result.recordset[0].preferredDate),
+      isOrganizer: true,
+      myResponseStatus: null,
+      responses: []
+    });
+  } catch (error) {
+    sendServerError(res, error, "Unable to create the faculty-industry collaboration.");
+  }
+});
+
+app.post("/api/faculty-industry-collaborations/:id/responses", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot respond to collaborations." });
+  }
+  const collaborationId = Number(req.params.id);
+  const message = readOptionalProfileText(req.body?.message, "Response message", 1500);
+  if (!Number.isSafeInteger(collaborationId) || collaborationId < 1 || message.error) {
+    return res.status(400).json({ error: message.error || "Collaboration ID is invalid." });
+  }
+
+  try {
+    const pool = await getPool();
+    const organizationTable = req.account.accountType === "college" ? "Colleges" : "Companies";
+    const organizationColumn = req.account.accountType === "college" ? "CollegeName" : "CompanyName";
+    const organizationResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`SELECT TOP (1) ${organizationColumn} AS organizationName FROM dbo.${organizationTable} WHERE LOWER(Email) = LOWER(@email)`);
+    const organizationName = organizationResult.recordset[0]?.organizationName;
+    if (!organizationName) return res.status(403).json({ error: "An organization profile is required to respond." });
+
+    const result = await pool.request()
+      .input("id", sql.Int, collaborationId)
+      .input("type", sql.NVarChar(20), req.account.accountType)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("organization", sql.NVarChar(200), organizationName)
+      .input("message", sql.NVarChar(1500), message.value)
+      .query(`
+        INSERT INTO dbo.FacultyIndustryCollaborationResponses
+          (FacultyIndustryCollaborationId, ResponderType, ResponderEmail, ResponderOrganizationName, Message)
+        OUTPUT INSERTED.FacultyIndustryCollaborationResponseId AS id,
+          INSERTED.ResponderType AS responderType, INSERTED.ResponderOrganizationName AS organizationName,
+          INSERTED.Message AS message, INSERTED.Status AS status, INSERTED.CreatedAt AS createdAt
+        SELECT @id, @type, @email, @organization, @message
+        WHERE EXISTS (
+          SELECT 1 FROM dbo.FacultyIndustryCollaborations c
+          WHERE c.FacultyIndustryCollaborationId = @id AND c.Status = N'open'
+            AND c.OrganizerType <> @type AND LOWER(c.OrganizerEmail) <> LOWER(@email)
+        )
+      `);
+    if (!result.recordset[0]) return res.status(404).json({ error: "This collaboration is unavailable for new responses." });
+    res.status(201).json(result.recordset[0]);
+  } catch (error) {
+    if (error.number === 2627 || error.number === 2601) {
+      return res.status(409).json({ error: "Your organization has already responded to this collaboration." });
+    }
+    sendServerError(res, error, "Unable to send the collaboration response.");
+  }
+});
+
+app.put("/api/faculty-industry-collaborations/:id/responses/:responseId", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot update collaboration responses." });
+  }
+  const collaborationId = Number(req.params.id);
+  const responseId = Number(req.params.responseId);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(collaborationId) || collaborationId < 1 ||
+      !Number.isSafeInteger(responseId) || responseId < 1 ||
+      !["accepted", "declined", "withdrawn"].includes(status)) {
+    return res.status(400).json({ error: "Collaboration response details are invalid." });
+  }
+
+  let transaction;
+  try {
+    const pool = await getPool();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+    const result = await new sql.Request(transaction)
+      .input("id", sql.Int, collaborationId)
+      .input("responseId", sql.Int, responseId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("status", sql.NVarChar(20), status)
+      .query(`
+        UPDATE r
+        SET Status = @status, UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.FacultyIndustryCollaborationResponseId AS id,
+          INSERTED.Status AS status
+        FROM dbo.FacultyIndustryCollaborationResponses r
+        INNER JOIN dbo.FacultyIndustryCollaborations c
+          ON c.FacultyIndustryCollaborationId = r.FacultyIndustryCollaborationId
+        WHERE r.FacultyIndustryCollaborationId = @id
+          AND r.FacultyIndustryCollaborationResponseId = @responseId
+          AND r.Status = N'pending' AND c.Status = N'open'
+          AND (
+            (@status IN (N'accepted', N'declined')
+              AND c.OrganizerType = @accountType AND LOWER(c.OrganizerEmail) = LOWER(@email))
+            OR (@status = N'withdrawn'
+              AND r.ResponderType = @accountType AND LOWER(r.ResponderEmail) = LOWER(@email))
+          )
+      `);
+    if (!result.recordset[0]) {
+      await transaction.rollback();
+      return res.status(409).json({ error: "This response can no longer be updated." });
+    }
+    if (status === "accepted") {
+      const collaboration = await new sql.Request(transaction)
+        .input("id", sql.Int, collaborationId)
+        .input("email", sql.NVarChar(320), req.account.email)
+        .query(`
+          UPDATE dbo.FacultyIndustryCollaborations
+          SET Status = N'in_progress', UpdatedAt = SYSUTCDATETIME()
+          OUTPUT INSERTED.FacultyIndustryCollaborationId
+          WHERE FacultyIndustryCollaborationId = @id
+            AND Status = N'open' AND LOWER(OrganizerEmail) = LOWER(@email)
+        `);
+      if (!collaboration.recordset[0]) {
+        await transaction.rollback();
+        return res.status(409).json({ error: "This collaboration was already accepted or closed." });
+      }
+      await new sql.Request(transaction)
+        .input("id", sql.Int, collaborationId)
+        .input("responseId", sql.Int, responseId)
+        .query(`
+          UPDATE dbo.FacultyIndustryCollaborationResponses
+          SET Status = N'declined', UpdatedAt = SYSUTCDATETIME()
+          WHERE FacultyIndustryCollaborationId = @id AND Status = N'pending'
+            AND FacultyIndustryCollaborationResponseId <> @responseId
+        `);
+    }
+    await transaction.commit();
+    res.json(result.recordset[0]);
+  } catch (error) {
+    if (transaction) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to update the collaboration response.");
+  }
+});
+
+app.put("/api/faculty-industry-collaborations/:id/status", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot update collaboration status." });
+  }
+  const collaborationId = Number(req.params.id);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(collaborationId) || collaborationId < 1 ||
+      !["completed", "cancelled"].includes(status)) {
+    return res.status(400).json({ error: "Collaboration status details are invalid." });
+  }
+
+  let transaction;
+  try {
+    const pool = await getPool();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+    const result = await new sql.Request(transaction)
+      .input("id", sql.Int, collaborationId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("status", sql.NVarChar(20), status)
+      .query(`
+        UPDATE c
+        SET Status = @status, UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.FacultyIndustryCollaborationId AS id, INSERTED.Status AS status
+        FROM dbo.FacultyIndustryCollaborations c
+        WHERE c.FacultyIndustryCollaborationId = @id
+          AND (
+            (@status = N'cancelled' AND c.OrganizerType = @accountType
+              AND LOWER(c.OrganizerEmail) = LOWER(@email) AND c.Status IN (N'open', N'in_progress'))
+            OR (@status = N'completed' AND c.Status = N'in_progress' AND (
+              (c.OrganizerType = @accountType AND LOWER(c.OrganizerEmail) = LOWER(@email))
+              OR EXISTS (
+                SELECT 1 FROM dbo.FacultyIndustryCollaborationResponses r
+                WHERE r.FacultyIndustryCollaborationId = c.FacultyIndustryCollaborationId
+                  AND r.Status = N'accepted' AND r.ResponderType = @accountType
+                  AND LOWER(r.ResponderEmail) = LOWER(@email)
+              )
+            ))
+          )
+      `);
+    if (!result.recordset[0]) {
+      await transaction.rollback();
+      return res.status(409).json({ error: "This collaboration cannot be moved to that status." });
+    }
+    if (status === "cancelled") {
+      await new sql.Request(transaction)
+        .input("id", sql.Int, collaborationId)
+        .query(`
+          UPDATE dbo.FacultyIndustryCollaborationResponses
+          SET Status = N'declined', UpdatedAt = SYSUTCDATETIME()
+          WHERE FacultyIndustryCollaborationId = @id AND Status = N'pending'
+        `);
+    }
+    await transaction.commit();
+    res.json(result.recordset[0]);
+  } catch (error) {
+    if (transaction) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to update collaboration status.");
+  }
+});
+
+const industryProjectCategories = new Set([
+  "Software & Product",
+  "Data & AI",
+  "Engineering",
+  "Research",
+  "Sustainability",
+  "Other"
+]);
+
+app.get("/api/industry-projects", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot view industry projects." });
+  }
+  try {
+    const result = await (await getPool()).request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .query(`
+        SELECT p.IndustryProjectId AS id, p.CompanyEmail AS companyEmail,
+          p.CompanyName AS companyName, p.Title AS title, p.Description AS description,
+          p.ProjectCategory AS category, p.RequiredSkills AS requiredSkills,
+          p.Duration AS duration, p.TargetDate AS targetDate, p.Status AS status,
+          p.CreatedAt AS createdAt,
+          CAST(CASE WHEN LOWER(p.CompanyEmail) = LOWER(@email) THEN 1 ELSE 0 END AS bit) AS isOwner,
+          myInterest.IndustryProjectInterestId AS myInterestId,
+          myInterest.Status AS myInterestStatus,
+          COALESCE((
+            SELECT i.IndustryProjectInterestId AS id, i.CollegeName AS collegeName,
+              i.ContactName AS contactName, i.StudentCount AS studentCount,
+              i.Message AS message, i.Status AS status, i.CreatedAt AS createdAt
+            FROM dbo.IndustryProjectInterests i
+            WHERE i.IndustryProjectId = p.IndustryProjectId
+              AND (LOWER(p.CompanyEmail) = LOWER(@email) OR LOWER(i.CollegeEmail) = LOWER(@email))
+            ORDER BY i.CreatedAt DESC
+            FOR JSON PATH
+          ), N'[]') AS interestsJson,
+          COALESCE((
+            SELECT u.IndustryProjectProgressUpdateId AS id, u.AuthorType AS authorType,
+              u.OrganizationName AS organizationName, u.ProgressNote AS [updateText],
+              u.CreatedAt AS createdAt
+            FROM dbo.IndustryProjectProgressUpdates u
+            WHERE u.IndustryProjectId = p.IndustryProjectId
+              AND (LOWER(p.CompanyEmail) = LOWER(@email) OR EXISTS (
+                SELECT 1 FROM dbo.IndustryProjectInterests i
+                WHERE i.IndustryProjectId = p.IndustryProjectId
+                  AND i.Status = N'accepted' AND LOWER(i.CollegeEmail) = LOWER(@email)
+              ))
+            ORDER BY u.CreatedAt
+            FOR JSON PATH
+          ), N'[]') AS updatesJson,
+          projectCompletion.Summary AS completionSummary,
+          projectCompletion.CompletedByType AS completedByType,
+          projectCompletion.CompletedAt AS completedAt
+        FROM dbo.CompanyIndustryProjects p
+        OUTER APPLY (
+          SELECT TOP (1) cr.Summary, cr.CompletedByType, cr.CompletedAt
+          FROM dbo.IndustryProjectCompletionRecords cr
+          WHERE cr.IndustryProjectId = p.IndustryProjectId
+        ) projectCompletion
+        OUTER APPLY (
+          SELECT TOP (1) i.IndustryProjectInterestId, i.Status
+          FROM dbo.IndustryProjectInterests i
+          WHERE i.IndustryProjectId = p.IndustryProjectId
+            AND LOWER(i.CollegeEmail) = LOWER(@email)
+        ) myInterest
+        WHERE LOWER(p.CompanyEmail) = LOWER(@email)
+          OR (p.Status = N'open' AND @accountType = N'college')
+          OR myInterest.Status IS NOT NULL
+        ORDER BY p.CreatedAt DESC
+      `);
+    res.json(result.recordset.map((project) => {
+      const { interestsJson, updatesJson, completionSummary, completedByType, completedAt, ...details } = project;
+      return {
+        ...details,
+        targetDate: dateToInputValue(details.targetDate),
+        isOwner: Boolean(details.isOwner),
+        interests: JSON.parse(interestsJson || "[]"),
+        progressUpdates: JSON.parse(updatesJson || "[]"),
+        completionRecord: completionSummary ? {
+          summary: completionSummary,
+          completedByType,
+          completedAt
+        } : null
+      };
+    }));
+  } catch (error) {
+    sendServerError(res, error, "Unable to load industry projects.");
+  }
+});
+
+app.post("/api/industry-projects", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "company") {
+    return res.status(403).json({ error: "Only companies can publish industry projects." });
+  }
+  const category = req.body?.category;
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+  const requiredSkills = readOptionalProfileText(req.body?.requiredSkills, "Required skills", 1000);
+  const duration = readOptionalProfileText(req.body?.duration, "Duration", 120);
+  const targetDate = req.body?.targetDate || null;
+  if (!industryProjectCategories.has(category) || !title || title.length > 200 ||
+      !description || description.length > 3000) {
+    return res.status(400).json({ error: "Enter a project category, title, and description within the allowed lengths." });
+  }
+  if (requiredSkills.error) return res.status(400).json({ error: requiredSkills.error });
+  if (duration.error) return res.status(400).json({ error: duration.error });
+  if (targetDate != null) {
+    if (typeof targetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      return res.status(400).json({ error: "Target date must use YYYY-MM-DD format." });
+    }
+    const parsedDate = new Date(`${targetDate}T00:00:00.000Z`);
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== targetDate) {
+      return res.status(400).json({ error: "Target date must be a valid calendar date." });
+    }
+  }
+
+  try {
+    const pool = await getPool();
+    const companyResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query("SELECT TOP (1) CompanyName FROM dbo.Companies WHERE LOWER(Email) = LOWER(@email)");
+    const companyName = companyResult.recordset[0]?.CompanyName;
+    if (!companyName) {
+      return res.status(403).json({ error: "A company profile is required to publish an industry project." });
+    }
+
+    const result = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("company", sql.NVarChar(200), companyName)
+      .input("category", sql.NVarChar(40), category)
+      .input("title", sql.NVarChar(200), title)
+      .input("description", sql.NVarChar(3000), description)
+      .input("skills", sql.NVarChar(1000), requiredSkills.value)
+      .input("duration", sql.NVarChar(120), duration.value)
+      .input("targetDate", sql.Date, targetDate)
+      .query(`
+        INSERT INTO dbo.CompanyIndustryProjects
+          (CompanyEmail, CompanyName, Title, Description, ProjectCategory, RequiredSkills, Duration, TargetDate)
+        OUTPUT INSERTED.IndustryProjectId AS id, INSERTED.CompanyEmail AS companyEmail,
+          INSERTED.CompanyName AS companyName, INSERTED.Title AS title,
+          INSERTED.Description AS description, INSERTED.ProjectCategory AS category,
+          INSERTED.RequiredSkills AS requiredSkills, INSERTED.Duration AS duration,
+          INSERTED.TargetDate AS targetDate, INSERTED.Status AS status,
+          INSERTED.CreatedAt AS createdAt
+        VALUES (@email, @company, @title, @description, @category, @skills, @duration, @targetDate)
+      `);
+    res.status(201).json({
+      ...result.recordset[0],
+      targetDate: dateToInputValue(result.recordset[0].targetDate),
+      isOwner: true,
+      myInterestId: null,
+      myInterestStatus: null,
+      interests: [],
+      progressUpdates: [],
+      completionRecord: null
+    });
+  } catch (error) {
+    sendServerError(res, error, "Unable to publish the industry project.");
+  }
+});
+
+app.post("/api/industry-projects/:id/interests", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "college") {
+    return res.status(403).json({ error: "Only colleges can express interest in industry projects." });
+  }
+  const projectId = Number(req.params.id);
+  const contactName = typeof req.body?.contactName === "string" ? req.body.contactName.trim() : "";
+  const studentCount = Number(req.body?.studentCount);
+  const message = readOptionalProfileText(req.body?.message, "Interest message", 1500);
+  if (!Number.isSafeInteger(projectId) || projectId < 1 ||
+      !contactName || contactName.length > 150 ||
+      !Number.isInteger(studentCount) || studentCount < 1 || studentCount > 100000 ||
+      message.error) {
+    return res.status(400).json({ error: message.error || "Project interest details are invalid." });
+  }
+
+  try {
+    const pool = await getPool();
+    const collegeResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query("SELECT TOP (1) CollegeName FROM dbo.Colleges WHERE LOWER(Email) = LOWER(@email)");
+    const collegeName = collegeResult.recordset[0]?.CollegeName;
+    if (!collegeName) {
+      return res.status(403).json({ error: "A college profile is required to express interest." });
+    }
+
+    const result = await pool.request()
+      .input("projectId", sql.Int, projectId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("college", sql.NVarChar(200), collegeName)
+      .input("contact", sql.NVarChar(150), contactName)
+      .input("studentCount", sql.Int, studentCount)
+      .input("message", sql.NVarChar(1500), message.value)
+      .query(`
+        INSERT INTO dbo.IndustryProjectInterests
+          (IndustryProjectId, CollegeEmail, CollegeName, ContactName, StudentCount, Message)
+        OUTPUT INSERTED.IndustryProjectInterestId AS id, INSERTED.CollegeName AS collegeName,
+          INSERTED.ContactName AS contactName, INSERTED.StudentCount AS studentCount,
+          INSERTED.Message AS message, INSERTED.Status AS status, INSERTED.CreatedAt AS createdAt
+        SELECT @projectId, @email, @college, @contact, @studentCount, @message
+        WHERE EXISTS (
+          SELECT 1 FROM dbo.CompanyIndustryProjects p
+          WHERE p.IndustryProjectId = @projectId AND p.Status = N'open'
+            AND LOWER(p.CompanyEmail) <> LOWER(@email)
+        )
+      `);
+    if (!result.recordset[0]) {
+      return res.status(404).json({ error: "This project is unavailable for new college interests." });
+    }
+    res.status(201).json(result.recordset[0]);
+  } catch (error) {
+    if (error.number === 2627 || error.number === 2601) {
+      return res.status(409).json({ error: "Your college has already expressed interest in this project." });
+    }
+    sendServerError(res, error, "Unable to express interest in the project.");
+  }
+});
+
+app.put("/api/industry-projects/:id/interests/:interestId", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot update project interests." });
+  }
+  const projectId = Number(req.params.id);
+  const interestId = Number(req.params.interestId);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(projectId) || projectId < 1 ||
+      !Number.isSafeInteger(interestId) || interestId < 1 ||
+      !["accepted", "declined", "withdrawn"].includes(status)) {
+    return res.status(400).json({ error: "Project interest details are invalid." });
+  }
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction(await getPool());
+    await transaction.begin();
+    const result = await new sql.Request(transaction)
+      .input("projectId", sql.Int, projectId)
+      .input("interestId", sql.Int, interestId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("status", sql.NVarChar(20), status)
+      .query(`
+        UPDATE i
+        SET Status = @status, UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.IndustryProjectInterestId AS id,
+          INSERTED.Status AS status, INSERTED.CollegeName AS collegeName
+        FROM dbo.IndustryProjectInterests i
+        INNER JOIN dbo.CompanyIndustryProjects p ON p.IndustryProjectId = i.IndustryProjectId
+        WHERE i.IndustryProjectId = @projectId
+          AND i.IndustryProjectInterestId = @interestId
+          AND i.Status = N'pending' AND p.Status = N'open'
+          AND (
+            (@status IN (N'accepted', N'declined')
+              AND @accountType = N'company' AND LOWER(p.CompanyEmail) = LOWER(@email))
+            OR (@status = N'withdrawn'
+              AND @accountType = N'college' AND LOWER(i.CollegeEmail) = LOWER(@email))
+          )
+      `);
+    if (!result.recordset[0]) {
+      await transaction.rollback();
+      return res.status(409).json({ error: "This project interest can no longer be updated." });
+    }
+    if (status === "accepted") {
+      const project = await new sql.Request(transaction)
+        .input("projectId", sql.Int, projectId)
+        .input("email", sql.NVarChar(320), req.account.email)
+        .query(`
+          UPDATE dbo.CompanyIndustryProjects
+          SET Status = N'in_progress', UpdatedAt = SYSUTCDATETIME()
+          OUTPUT INSERTED.IndustryProjectId
+          WHERE IndustryProjectId = @projectId
+            AND Status = N'open' AND LOWER(CompanyEmail) = LOWER(@email)
+        `);
+      if (!project.recordset[0]) {
+        await transaction.rollback();
+        return res.status(409).json({ error: "This project was already accepted or closed." });
+      }
+      await new sql.Request(transaction)
+        .input("projectId", sql.Int, projectId)
+        .input("interestId", sql.Int, interestId)
+        .query(`
+          UPDATE dbo.IndustryProjectInterests
+          SET Status = N'declined', UpdatedAt = SYSUTCDATETIME()
+          WHERE IndustryProjectId = @projectId AND Status = N'pending'
+            AND IndustryProjectInterestId <> @interestId
+        `);
+    }
+    await transaction.commit();
+    res.json(result.recordset[0]);
+  } catch (error) {
+    if (transaction) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to update project interest.");
+  }
+});
+
+app.post("/api/industry-projects/:id/updates", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot post project progress updates." });
+  }
+  const projectId = Number(req.params.id);
+  const updateText = typeof req.body?.updateText === "string" ? req.body.updateText.trim() : "";
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || !updateText || updateText.length > 2500) {
+    return res.status(400).json({ error: "Enter a progress update within the allowed length." });
+  }
+
+  try {
+    const pool = await getPool();
+    const organizationTable = req.account.accountType === "college" ? "Colleges" : "Companies";
+    const organizationColumn = req.account.accountType === "college" ? "CollegeName" : "CompanyName";
+    const organizationResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`SELECT TOP (1) ${organizationColumn} AS organizationName FROM dbo.${organizationTable} WHERE LOWER(Email) = LOWER(@email)`);
+    const organizationName = organizationResult.recordset[0]?.organizationName;
+    if (!organizationName) {
+      return res.status(403).json({ error: "An organization profile is required to post a progress update." });
+    }
+
+    const result = await pool.request()
+      .input("projectId", sql.Int, projectId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("organization", sql.NVarChar(200), organizationName)
+      .input("updateText", sql.NVarChar(2500), updateText)
+      .query(`
+        INSERT INTO dbo.IndustryProjectProgressUpdates
+          (IndustryProjectId, AuthorEmail, AuthorType, OrganizationName, ProgressNote)
+        OUTPUT INSERTED.IndustryProjectProgressUpdateId AS id,
+          INSERTED.AuthorType AS authorType, INSERTED.OrganizationName AS organizationName,
+          INSERTED.ProgressNote AS [updateText], INSERTED.CreatedAt AS createdAt
+        SELECT @projectId, @email, @accountType, @organization, @updateText
+        WHERE EXISTS (
+          SELECT 1 FROM dbo.CompanyIndustryProjects p
+          WHERE p.IndustryProjectId = @projectId AND p.Status = N'in_progress'
+            AND (
+              (@accountType = N'company' AND LOWER(p.CompanyEmail) = LOWER(@email))
+              OR (@accountType = N'college' AND EXISTS (
+                SELECT 1 FROM dbo.IndustryProjectInterests i
+                WHERE i.IndustryProjectId = p.IndustryProjectId
+                  AND i.Status = N'accepted' AND LOWER(i.CollegeEmail) = LOWER(@email)
+              ))
+            )
+        )
+      `);
+    if (!result.recordset[0]) {
+      return res.status(404).json({ error: "Only project partners can update an active project." });
+    }
+    res.status(201).json(result.recordset[0]);
+  } catch (error) {
+    sendServerError(res, error, "Unable to post the project progress update.");
+  }
+});
+
+app.put("/api/industry-projects/:id/completion", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot complete industry projects." });
+  }
+  const projectId = Number(req.params.id);
+  const summary = typeof req.body?.summary === "string" ? req.body.summary.trim() : "";
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || !summary || summary.length > 2500) {
+    return res.status(400).json({ error: "Enter a completion summary within the allowed length." });
+  }
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction(await getPool());
+    await transaction.begin();
+    const result = await new sql.Request(transaction)
+      .input("projectId", sql.Int, projectId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("summary", sql.NVarChar(2500), summary)
+      .query(`
+        UPDATE p
+        SET Status = N'completed', UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.IndustryProjectId AS id, INSERTED.Status AS status
+        FROM dbo.CompanyIndustryProjects p
+        WHERE p.IndustryProjectId = @projectId AND p.Status = N'in_progress'
+          AND (
+            (@accountType = N'company' AND LOWER(p.CompanyEmail) = LOWER(@email))
+            OR (@accountType = N'college' AND EXISTS (
+              SELECT 1 FROM dbo.IndustryProjectInterests i
+              WHERE i.IndustryProjectId = p.IndustryProjectId
+                AND i.Status = N'accepted' AND LOWER(i.CollegeEmail) = LOWER(@email)
+            ))
+          )
+      `);
+    if (!result.recordset[0]) {
+      await transaction.rollback();
+      return res.status(409).json({ error: "Only project partners can complete an active project." });
+    }
+    const completion = await new sql.Request(transaction)
+      .input("projectId", sql.Int, projectId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("accountType", sql.NVarChar(20), req.account.accountType)
+      .input("summary", sql.NVarChar(2500), summary)
+      .query(`
+        INSERT INTO dbo.IndustryProjectCompletionRecords
+          (IndustryProjectId, Summary, CompletedByEmail, CompletedByType)
+        OUTPUT INSERTED.Summary AS summary, INSERTED.CompletedByType AS completedByType,
+          INSERTED.CompletedAt AS completedAt
+        VALUES (@projectId, @summary, @email, @accountType)
+      `);
+    await transaction.commit();
+    res.json({
+      ...result.recordset[0],
+      completionRecord: completion.recordset[0]
+    });
+  } catch (error) {
+    if (transaction) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to record project completion.");
+  }
+});
+
+app.put("/api/industry-projects/:id/status", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "company") {
+    return res.status(403).json({ error: "Only the project owner can cancel an industry project." });
+  }
+  const projectId = Number(req.params.id);
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || req.body?.status !== "cancelled") {
+    return res.status(400).json({ error: "Project cancellation details are invalid." });
+  }
+
+  let transaction;
+  try {
+    transaction = new sql.Transaction(await getPool());
+    await transaction.begin();
+    const result = await new sql.Request(transaction)
+      .input("projectId", sql.Int, projectId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`
+        UPDATE dbo.CompanyIndustryProjects
+        SET Status = N'cancelled', UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.IndustryProjectId AS id, INSERTED.Status AS status
+        WHERE IndustryProjectId = @projectId AND LOWER(CompanyEmail) = LOWER(@email)
+          AND Status IN (N'open', N'in_progress')
+      `);
+    if (!result.recordset[0]) {
+      await transaction.rollback();
+      return res.status(409).json({ error: "This project cannot be cancelled." });
+    }
+    await new sql.Request(transaction)
+      .input("projectId", sql.Int, projectId)
+      .query(`
+        UPDATE dbo.IndustryProjectInterests
+        SET Status = N'declined', UpdatedAt = SYSUTCDATETIME()
+        WHERE IndustryProjectId = @projectId AND Status = N'pending'
+      `);
+    await transaction.commit();
+    res.json(result.recordset[0]);
+  } catch (error) {
+    if (transaction) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to cancel the industry project.");
+  }
+});
+
 app.get("/api/mentors", requireAuth, async (req, res) => {
   if (!["college", "company"].includes(req.account.accountType)) {
     return res.status(403).json({ error: "This account cannot view company mentors." });
@@ -3359,12 +4277,55 @@ app.get("/api/data/saved-opportunities/:email", async (req, res) => {
   }
 });
 
-app.put("/api/data/notifications/:scope", async (req, res) => {
-  const { readIds = [], dismissedIds = [], email = null } = req.body || {};
+app.get("/api/data/notifications/:scope", requireAuth, async (req, res) => {
+  const { scope } = req.params;
+  if (!["college", "company"].includes(scope) || scope !== req.account.accountType) {
+    return res.status(403).json({ error: "You cannot view these notification preferences." });
+  }
+
+  try {
+    const result = await (await getPool()).request()
+      .input("scope", sql.NVarChar(30), scope)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`
+        SELECT TOP (1) ReadNotificationIdsJson AS readIds,
+          DismissedNotificationIdsJson AS dismissedIds
+        FROM dbo.NotificationPreferences
+        WHERE AccountScope = @scope AND AccountEmail = @email
+      `);
+    const preferences = result.recordset[0];
+    if (!preferences) return res.json({ readIds: [], dismissedIds: [] });
+
+    const readIds = JSON.parse(preferences.readIds);
+    const dismissedIds = JSON.parse(preferences.dismissedIds);
+    if (!Array.isArray(readIds) || !Array.isArray(dismissedIds) ||
+        [...readIds, ...dismissedIds].some((id) => typeof id !== "string")) {
+      throw new Error("Stored notification preferences are invalid.");
+    }
+    res.json({ readIds, dismissedIds });
+  } catch (error) {
+    sendServerError(res, error, "Unable to load notification preferences.");
+  }
+});
+
+app.put("/api/data/notifications/:scope", requireAuth, async (req, res) => {
+  const { scope } = req.params;
+  const { readIds, dismissedIds } = req.body || {};
+  const validIds = (ids) =>
+    Array.isArray(ids) &&
+    ids.length <= 500 &&
+    ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 256);
+  if (!["college", "company"].includes(scope) || scope !== req.account.accountType) {
+    return res.status(403).json({ error: "You cannot update these notification preferences." });
+  }
+  if (!validIds(readIds) || !validIds(dismissedIds)) {
+    return res.status(400).json({ error: "Notification preference IDs must be lists of up to 500 valid IDs." });
+  }
+
   try {
     await (await getPool()).request()
-      .input("scope", sql.NVarChar(30), req.params.scope)
-      .input("email", sql.NVarChar(320), email)
+      .input("scope", sql.NVarChar(30), scope)
+      .input("email", sql.NVarChar(320), req.account.email)
       .input("readIds", sql.NVarChar(sql.MAX), JSON.stringify(readIds))
       .input("dismissedIds", sql.NVarChar(sql.MAX), JSON.stringify(dismissedIds))
       .query(`

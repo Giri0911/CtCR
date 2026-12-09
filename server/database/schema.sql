@@ -57,10 +57,35 @@ BEGIN
         IsVerified BIT NOT NULL CONSTRAINT DF_Opportunities_IsVerified DEFAULT 0,
         CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_Opportunities_CreatedAt DEFAULT SYSUTCDATETIME(),
         UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_Opportunities_UpdatedAt DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_Opportunities_Type CHECK (OpportunityType IN (N'Job', N'Internship')),
+        CONSTRAINT CK_Opportunities_Type CHECK (OpportunityType IN (N'Job', N'Internship', N'Part-Time', N'Freelance')),
         CONSTRAINT CK_Opportunities_Status CHECK (Status IN (N'pending', N'verified', N'rejected', N'closed')),
         CONSTRAINT CK_Opportunities_Openings CHECK (Openings > 0)
     );
+END;
+
+IF EXISTS
+(
+    SELECT 1
+    FROM sys.check_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.Opportunities')
+      AND name = N'CK_Opportunities_Type'
+      AND (definition NOT LIKE N'%Part-Time%' OR definition NOT LIKE N'%Freelance%')
+)
+BEGIN
+    ALTER TABLE dbo.Opportunities DROP CONSTRAINT CK_Opportunities_Type;
+END;
+
+IF NOT EXISTS
+(
+    SELECT 1
+    FROM sys.check_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.Opportunities')
+      AND name = N'CK_Opportunities_Type'
+)
+BEGIN
+    ALTER TABLE dbo.Opportunities
+      ADD CONSTRAINT CK_Opportunities_Type
+      CHECK (OpportunityType IN (N'Job', N'Internship', N'Part-Time', N'Freelance'));
 END;
 
 IF OBJECT_ID(N'dbo.DriveRequests', N'U') IS NULL
@@ -232,6 +257,84 @@ BEGIN
         CONSTRAINT UQ_EventSubmissions_EventCollegeTeam UNIQUE (IndustryEventId, CollegeEmail, TeamName),
         CONSTRAINT CK_EventSubmissions_Score CHECK (Score IS NULL OR Score BETWEEN 0 AND 100),
         CONSTRAINT CK_EventSubmissions_Status CHECK (SubmissionStatus IN (N'submitted', N'shortlisted', N'winner'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.CompanyIndustryProjects', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.CompanyIndustryProjects
+    (
+        IndustryProjectId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_CompanyIndustryProjects PRIMARY KEY,
+        CompanyEmail NVARCHAR(320) NOT NULL,
+        CompanyName NVARCHAR(200) NOT NULL,
+        Title NVARCHAR(200) NOT NULL,
+        Description NVARCHAR(3000) NOT NULL,
+        ProjectCategory NVARCHAR(40) NOT NULL,
+        RequiredSkills NVARCHAR(1000) NULL,
+        Duration NVARCHAR(120) NULL,
+        TargetDate DATE NULL,
+        Status NVARCHAR(20) NOT NULL CONSTRAINT DF_CompanyIndustryProjects_Status DEFAULT N'open',
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_CompanyIndustryProjects_CreatedAt DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_CompanyIndustryProjects_UpdatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT CK_CompanyIndustryProjects_Category CHECK
+            (ProjectCategory IN (N'Software & Product', N'Data & AI', N'Engineering', N'Research', N'Sustainability', N'Other')),
+        CONSTRAINT CK_CompanyIndustryProjects_Status CHECK (Status IN (N'open', N'in_progress', N'completed', N'cancelled'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.IndustryProjectInterests', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.IndustryProjectInterests
+    (
+        IndustryProjectInterestId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_IndustryProjectInterests PRIMARY KEY,
+        IndustryProjectId INT NOT NULL,
+        CollegeEmail NVARCHAR(320) NOT NULL,
+        CollegeName NVARCHAR(200) NOT NULL,
+        ContactName NVARCHAR(150) NOT NULL,
+        StudentCount INT NOT NULL,
+        Message NVARCHAR(1500) NULL,
+        Status NVARCHAR(20) NOT NULL CONSTRAINT DF_IndustryProjectInterests_Status DEFAULT N'pending',
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_IndustryProjectInterests_CreatedAt DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_IndustryProjectInterests_UpdatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_IndustryProjectInterests_Project FOREIGN KEY (IndustryProjectId)
+            REFERENCES dbo.CompanyIndustryProjects (IndustryProjectId) ON DELETE CASCADE,
+        CONSTRAINT UQ_IndustryProjectInterests_ProjectCollege UNIQUE (IndustryProjectId, CollegeEmail),
+        CONSTRAINT CK_IndustryProjectInterests_StudentCount CHECK (StudentCount BETWEEN 1 AND 100000),
+        CONSTRAINT CK_IndustryProjectInterests_Status CHECK (Status IN (N'pending', N'accepted', N'declined', N'withdrawn'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.IndustryProjectProgressUpdates', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.IndustryProjectProgressUpdates
+    (
+        IndustryProjectProgressUpdateId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_IndustryProjectProgressUpdates PRIMARY KEY,
+        IndustryProjectId INT NOT NULL,
+        AuthorEmail NVARCHAR(320) NOT NULL,
+        AuthorType NVARCHAR(20) NOT NULL,
+        OrganizationName NVARCHAR(200) NOT NULL,
+        ProgressNote NVARCHAR(2500) NOT NULL,
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_IndustryProjectProgressUpdates_CreatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_IndustryProjectProgressUpdates_Project FOREIGN KEY (IndustryProjectId)
+            REFERENCES dbo.CompanyIndustryProjects (IndustryProjectId) ON DELETE CASCADE,
+        CONSTRAINT CK_IndustryProjectProgressUpdates_AuthorType CHECK (AuthorType IN (N'college', N'company'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.IndustryProjectCompletionRecords', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.IndustryProjectCompletionRecords
+    (
+        IndustryProjectCompletionRecordId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_IndustryProjectCompletionRecords PRIMARY KEY,
+        IndustryProjectId INT NOT NULL,
+        Summary NVARCHAR(2500) NOT NULL,
+        CompletedByEmail NVARCHAR(320) NOT NULL,
+        CompletedByType NVARCHAR(20) NOT NULL,
+        CompletedAt DATETIME2(0) NOT NULL CONSTRAINT DF_IndustryProjectCompletionRecords_CompletedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_IndustryProjectCompletionRecords_Project FOREIGN KEY (IndustryProjectId)
+            REFERENCES dbo.CompanyIndustryProjects (IndustryProjectId) ON DELETE CASCADE,
+        CONSTRAINT UQ_IndustryProjectCompletionRecords_Project UNIQUE (IndustryProjectId),
+        CONSTRAINT CK_IndustryProjectCompletionRecords_Type CHECK (CompletedByType IN (N'college', N'company'))
     );
 END;
 
@@ -412,6 +515,52 @@ BEGIN
         CONSTRAINT CK_MentorshipSessions_Duration CHECK (DurationMinutes BETWEEN 15 AND 240),
         CONSTRAINT CK_MentorshipSessions_Scheduler CHECK (ScheduledByType IN (N'college', N'company')),
         CONSTRAINT CK_MentorshipSessions_Location CHECK (Location IS NOT NULL OR MeetingUrl IS NOT NULL)
+    );
+END;
+
+IF OBJECT_ID(N'dbo.FacultyIndustryCollaborations', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.FacultyIndustryCollaborations
+    (
+        FacultyIndustryCollaborationId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_FacultyIndustryCollaborations PRIMARY KEY,
+        CollaborationType NVARCHAR(40) NOT NULL,
+        Title NVARCHAR(200) NOT NULL,
+        Description NVARCHAR(2000) NOT NULL,
+        OrganizerType NVARCHAR(20) NOT NULL,
+        OrganizerEmail NVARCHAR(320) NOT NULL,
+        OrganizationName NVARCHAR(200) NOT NULL,
+        ContactName NVARCHAR(150) NOT NULL,
+        PreferredDate DATE NULL,
+        Duration NVARCHAR(120) NULL,
+        Status NVARCHAR(20) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborations_Status DEFAULT N'open',
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborations_CreatedAt DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborations_UpdatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT CK_FacultyIndustryCollaborations_Type CHECK
+            (CollaborationType IN (N'Faculty Development', N'Industry Training', N'Research Collaboration', N'Sponsored Work', N'Guest Lecture')),
+        CONSTRAINT CK_FacultyIndustryCollaborations_Organizer CHECK (OrganizerType IN (N'college', N'company')),
+        CONSTRAINT CK_FacultyIndustryCollaborations_Status CHECK (Status IN (N'open', N'in_progress', N'completed', N'cancelled'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.FacultyIndustryCollaborationResponses', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.FacultyIndustryCollaborationResponses
+    (
+        FacultyIndustryCollaborationResponseId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_FacultyIndustryCollaborationResponses PRIMARY KEY,
+        FacultyIndustryCollaborationId INT NOT NULL,
+        ResponderType NVARCHAR(20) NOT NULL,
+        ResponderEmail NVARCHAR(320) NOT NULL,
+        ResponderOrganizationName NVARCHAR(200) NOT NULL,
+        Message NVARCHAR(1500) NULL,
+        Status NVARCHAR(20) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborationResponses_Status DEFAULT N'pending',
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborationResponses_CreatedAt DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_FacultyIndustryCollaborationResponses_UpdatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_FacultyIndustryCollaborationResponses_Collaborations FOREIGN KEY (FacultyIndustryCollaborationId)
+            REFERENCES dbo.FacultyIndustryCollaborations (FacultyIndustryCollaborationId) ON DELETE CASCADE,
+        CONSTRAINT UQ_FacultyIndustryCollaborationResponses_Responder
+            UNIQUE (FacultyIndustryCollaborationId, ResponderEmail),
+        CONSTRAINT CK_FacultyIndustryCollaborationResponses_Responder CHECK (ResponderType IN (N'college', N'company')),
+        CONSTRAINT CK_FacultyIndustryCollaborationResponses_Status CHECK (Status IN (N'pending', N'accepted', N'declined', N'withdrawn'))
     );
 END;
 
@@ -601,6 +750,13 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_EventRegistrations_Ev
     CREATE INDEX IX_EventRegistrations_Event ON dbo.EventRegistrations (IndustryEventId);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_EventSubmissions_Event' AND object_id = OBJECT_ID(N'dbo.EventSubmissions'))
     CREATE INDEX IX_EventSubmissions_Event ON dbo.EventSubmissions (IndustryEventId, SubmissionStatus);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_CompanyIndustryProjects_StatusCreated' AND object_id = OBJECT_ID(N'dbo.CompanyIndustryProjects'))
+    CREATE INDEX IX_CompanyIndustryProjects_StatusCreated ON dbo.CompanyIndustryProjects (Status, CreatedAt DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IndustryProjectInterests_ProjectStatus' AND object_id = OBJECT_ID(N'dbo.IndustryProjectInterests'))
+    CREATE INDEX IX_IndustryProjectInterests_ProjectStatus ON dbo.IndustryProjectInterests (IndustryProjectId, Status);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IndustryProjectProgressUpdates_ProjectCreated' AND object_id = OBJECT_ID(N'dbo.IndustryProjectProgressUpdates'))
+    CREATE INDEX IX_IndustryProjectProgressUpdates_ProjectCreated
+        ON dbo.IndustryProjectProgressUpdates (IndustryProjectId, CreatedAt DESC);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StudentPassports_CollegePublic' AND object_id = OBJECT_ID(N'dbo.StudentPassports'))
     CREATE INDEX IX_StudentPassports_CollegePublic ON dbo.StudentPassports (CollegeEmail, IsPublic);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StudentCertificates_Passport' AND object_id = OBJECT_ID(N'dbo.StudentCertificates'))
@@ -625,6 +781,11 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_MentorshipRequests_Op
           AND RequestStatus <> N'cancelled';
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_MentorshipSessions_RequestStarts' AND object_id = OBJECT_ID(N'dbo.MentorshipSessions'))
     CREATE INDEX IX_MentorshipSessions_RequestStarts ON dbo.MentorshipSessions (MentorshipRequestId, StartsAt);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_FacultyIndustryCollaborations_Status' AND object_id = OBJECT_ID(N'dbo.FacultyIndustryCollaborations'))
+    CREATE INDEX IX_FacultyIndustryCollaborations_Status ON dbo.FacultyIndustryCollaborations (Status, CreatedAt DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_FacultyIndustryCollaborationResponses_Collaboration' AND object_id = OBJECT_ID(N'dbo.FacultyIndustryCollaborationResponses'))
+    CREATE INDEX IX_FacultyIndustryCollaborationResponses_Collaboration
+        ON dbo.FacultyIndustryCollaborationResponses (FacultyIndustryCollaborationId, Status);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_VerificationRequests_Status' AND object_id = OBJECT_ID(N'dbo.VerificationRequests'))
     CREATE INDEX IX_VerificationRequests_Status ON dbo.VerificationRequests (Status, AccountType);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_OpportunityReports_Status' AND object_id = OBJECT_ID(N'dbo.OpportunityReports'))

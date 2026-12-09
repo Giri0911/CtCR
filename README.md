@@ -43,9 +43,9 @@ npm start
 ## Application structure
 
 The project uses the Next.js App Router under [`src/app`](./src/app). The
-existing interactive dashboards and local-storage data modules are reused from
-the `src/legacy-pages`, `src/components`, and `src/Data` directories. Routes
-include:
+existing interactive dashboards and local-storage data modules live under
+`src/legacy-pages`, `src/components`, and `src/Data` and are rendered through
+Next.js routes. Routes include:
 
 - `/` — landing page
 - `/login` and `/register` — account access
