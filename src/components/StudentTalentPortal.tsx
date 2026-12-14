@@ -9,7 +9,6 @@ import StudentLearningToolsPanel from "./StudentLearningToolsPanel";
 const currentYear = new Date().getFullYear();
 const currentDate = new Date().toISOString().slice(0, 10);
 const emptyPassport = {
-  studentName: "",
   programName: "",
   graduationYear: String(currentYear),
   bio: "",
@@ -32,7 +31,6 @@ function parseProjects(value) {
 
 function toFormValue(passport) {
   return {
-    studentName: passport.studentName,
     programName: passport.programName,
     graduationYear: String(passport.graduationYear),
     bio: passport.bio || "",
@@ -219,7 +217,7 @@ function StudentTalentPortal({ accountType }) {
       return;
     }
     const passport = {
-      studentName: form.studentName.trim(),
+      studentName: "Student profile",
       programName: form.programName.trim(),
       graduationYear: Number(form.graduationYear),
       bio: form.bio.trim(),
@@ -290,20 +288,12 @@ function StudentTalentPortal({ accountType }) {
       {isCollege && showForm && (
         <form className="student-passport-form" onSubmit={submitPassport}>
           <label>
-            Student name
-            <input maxLength={150} value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} required />
-          </label>
-          <label>
             Program / course
             <input maxLength={150} value={form.programName} onChange={(event) => setForm({ ...form, programName: event.target.value })} required />
           </label>
           <label>
             Expected graduation year
             <input type="number" min={2000} max={2100} value={form.graduationYear} onChange={(event) => setForm({ ...form, graduationYear: event.target.value })} required />
-          </label>
-          <label className="student-passport-wide">
-            Profile summary
-            <textarea maxLength={1000} rows={3} value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} />
           </label>
           <label>
             Technical skills <span>Comma-separated, up to 30</span>
@@ -313,16 +303,12 @@ function StudentTalentPortal({ accountType }) {
             Transferable skills <span>Comma-separated, up to 30</span>
             <input value={form.softSkills} onChange={(event) => setForm({ ...form, softSkills: event.target.value })} placeholder="Communication, teamwork" />
           </label>
-          <label className="student-passport-wide">
-            Projects <span>One per line: title | summary | https://demo-link (link optional)</span>
-            <textarea rows={4} value={form.projects} onChange={(event) => setForm({ ...form, projects: event.target.value })} placeholder="Campus Navigator | Accessible campus maps | https://example.com" />
-          </label>
           <label className="student-passport-visibility">
             <input type="checkbox" checked={form.isPublic} onChange={(event) => setForm({ ...form, isPublic: event.target.checked })} />
-            Share this passport with companies and anyone with its unique link
+            Share this anonymous skill profile with companies and anyone with its unique link
           </label>
           <p className="student-talent-note student-passport-wide">
-            Passports are private by default. Public profiles do not expose student email addresses.
+            This form does not ask for names, student IDs, contact details, birth dates, addresses, or project links. Profiles are private by default.
           </p>
           <button type="submit" disabled={isSaving}>
             {isSaving ? "Saving..." : editingId ? "Save changes" : "Create passport"}
@@ -342,7 +328,7 @@ function StudentTalentPortal({ accountType }) {
               <div className="student-passport-title">
                 <div>
                   <span>{passport.collegeName} · Class of {passport.graduationYear}</span>
-                  <h3>{passport.studentName}</h3>
+                  <h3>{passport.studentName === "Student profile" ? "Student profile" : passport.studentName}</h3>
                   <strong>{passport.programName}</strong>
                 </div>
                 {isCollege && <span className={`student-passport-visibility-badge${passport.isPublic ? " public" : ""}`}>

@@ -2,6 +2,7 @@ import "../index.css";
 import "leaflet/dist/leaflet.css";
 import "../App.css";
 import "../redesign.css";
+import "../ui-refresh.css";
 
 export const metadata = {
   metadataBase: new URL(

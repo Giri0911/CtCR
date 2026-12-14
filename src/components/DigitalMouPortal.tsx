@@ -4,30 +4,49 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client.js";
 
 function DigitalMouPortal({ accountType }) {
+  const isCollege = accountType === "college";
   const [mous, setMous] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [companiesLoading, setCompaniesLoading] = useState(isCollege);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  const [companiesError, setCompaniesError] = useState("");
   const [feedback, setFeedback] = useState("");
-  const isCollege = accountType === "college";
 
   useEffect(() => {
     let current = true;
-    Promise.all([
-      api.getDigitalMous(),
-      isCollege ? api.getCollection("companies") : Promise.resolve([])
-    ]).then(([nextMous, nextCompanies]) => {
-      if (!current) return;
-      setMous(nextMous);
-      setCompanies(Array.isArray(nextCompanies) ? nextCompanies : []);
-      setError("");
-    }).catch((loadError) => {
-      if (current) setError(loadError.message);
-    }).finally(() => {
-      if (current) setIsLoading(false);
-    });
+    api.getDigitalMous()
+      .then((items) => {
+        if (current) {
+          setMous(items);
+          setError("");
+        }
+      })
+      .catch((loadError) => {
+        if (current) setError(loadError.message);
+      })
+      .finally(() => {
+        if (current) setIsLoading(false);
+      });
+    if (isCollege) {
+      api.getCollegeCompanyDirectory()
+        .then((items) => {
+          if (current) {
+            setCompanies(Array.isArray(items) ? items : []);
+            setCompaniesError("");
+          }
+        })
+        .catch((loadError) => {
+          if (current) setCompaniesError(loadError.message || "Unable to load companies.");
+        })
+        .finally(() => {
+          if (current) setCompaniesLoading(false);
+        });
+    } else {
+      setCompaniesLoading(false);
+    }
     return () => { current = false; };
   }, [isCollege]);
 
@@ -126,7 +145,7 @@ function DigitalMouPortal({ accountType }) {
         <form className="digital-mou-form" onSubmit={createMou}>
           <label>
             Company
-            <select name="companyEmail" required defaultValue="">
+            <select name="companyEmail" required defaultValue="" disabled={companiesLoading || companies.length === 0}>
               <option value="" disabled>Select company</option>
               {companies.map((company) => (
                 <option key={company.email || company.id} value={company.email}>
@@ -134,6 +153,12 @@ function DigitalMouPortal({ accountType }) {
                 </option>
               ))}
             </select>
+            {companiesLoading && <span>Loading active company accounts…</span>}
+            {!companiesLoading && companies.length === 0 && (
+              <span role={companiesError ? "alert" : "status"}>
+                {companiesError || "No active company accounts are available yet."}
+              </span>
+            )}
           </label>
           <label>
             Agreement title
@@ -155,7 +180,7 @@ function DigitalMouPortal({ accountType }) {
             MoU document
             <input name="document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required />
           </label>
-          <button type="submit" disabled={isSaving}>{isSaving ? "Saving..." : "Submit MoU"}</button>
+          <button type="submit" disabled={isSaving || companiesLoading || companies.length === 0}>{isSaving ? "Saving..." : "Submit MoU"}</button>
         </form>
       )}
       {isLoading ? (

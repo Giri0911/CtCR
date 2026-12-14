@@ -7,8 +7,8 @@ import {
   isOpportunityActive,
   isInternshipOpportunity
 } from "./Data/opportunities.js";
-import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
-import { hydrateOrganizationReports, saveOrganizationReports } from "./Data/organizationReports.js";
+import { loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
+import { saveOrganizationReports } from "./Data/organizationReports.js";
 import { api } from "./api/client.js";
 import CollegePortalLayout from "./components/CollegePortalLayout";
 
@@ -104,13 +104,24 @@ function CompanyDirectory() {
   const [reviewsLoadError, setReviewsLoadError] = useState("");
   const reporterName = loadCollegeReporter();
   useEffect(() => {
-    Promise.all([hydrateOpportunities(), hydrateOrganizationReports(), hydrateDriveRequests()])
-      .then(([nextOpportunities, nextReports, nextDriveRequests]) => {
-        setOrganizationReports(nextReports);
+    let current = true;
+    const refreshDirectoryData = async () => {
+      try {
+        const [nextOpportunities, reviewData] = await Promise.all([
+          hydrateOpportunities(),
+          api.getOrganizationReviewData()
+        ]);
+        if (!current) return;
+        setOrganizationReports(reviewData.organizationReports);
         setOpportunities(nextOpportunities);
-        setDriveRequests(nextDriveRequests);
-      })
-      .catch((error) => console.error("Unable to hydrate directory data.", error));
+        setDriveRequests(reviewData.driveRequests);
+      } catch (error) {
+        console.error("Unable to hydrate directory data.", error);
+      }
+    };
+    void refreshDirectoryData();
+    const timer = window.setInterval(refreshDirectoryData, 30_000);
+    return () => { current = false; window.clearInterval(timer); };
   }, []);
   useEffect(() => {
     api.getCompanyReviews()

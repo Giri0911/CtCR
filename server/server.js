@@ -25,7 +25,7 @@ const sqlConfig = {
   driver: "msnodesqlv8",
   connectionString: [
     "Driver={ODBC Driver 18 for SQL Server}",
-    `Server=${process.env.DB_SERVER || "LAPTOP-APDI4PGR"}`,
+    `Server=${process.env.DB_SERVER || "localhost"}`,
     `Database=${process.env.DB_NAME || "campusxcompanyDB"}`,
     "Trusted_Connection=Yes",
     `Encrypt=${process.env.DB_ENCRYPT || "Yes"}`,
@@ -192,23 +192,24 @@ function readStudentProjects(value) {
   return { value: projects };
 }
 
+const ANONYMOUS_STUDENT_LABEL = "Student profile";
+
 function readStudentPassportInput(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "Student passport details are invalid." };
   }
-  const studentName = readOptionalProfileText(input.studentName, "Student name", 150);
   const programName = readOptionalProfileText(input.programName, "Program name", 150);
   const bio = readOptionalProfileText(input.bio, "Bio", 1000);
   const technicalSkills = readProfileStringList(input.technicalSkills ?? [], "Technical skills");
   const softSkills = readProfileStringList(input.softSkills ?? [], "Transferable skills");
   const projects = readStudentProjects(input.projects ?? []);
   const graduationYear = Number(input.graduationYear);
-  const invalidField = [studentName, programName, bio, technicalSkills, softSkills, projects]
+  const invalidField = [programName, bio, technicalSkills, softSkills, projects]
     .find((field) => field.error);
 
   if (invalidField) return { error: invalidField.error };
-  if (!studentName.value || !programName.value) {
-    return { error: "Student name and program are required." };
+  if (!programName.value) {
+    return { error: "Program is required." };
   }
   if (!Number.isSafeInteger(graduationYear) || graduationYear < 2000 || graduationYear > 2100) {
     return { error: "Graduation year must be between 2000 and 2100." };
@@ -219,7 +220,7 @@ function readStudentPassportInput(input = {}) {
 
   return {
     value: {
-      studentName: studentName.value,
+      studentName: ANONYMOUS_STUDENT_LABEL,
       programName: programName.value,
       graduationYear,
       bio: bio.value,
@@ -235,7 +236,7 @@ function fromStudentPassportRow(row) {
   return {
     id: row.StudentPassportId,
     collegeName: row.CollegeName,
-    studentName: row.StudentName,
+    studentName: ANONYMOUS_STUDENT_LABEL,
     programName: row.ProgramName,
     graduationYear: row.GraduationYear,
     bio: row.Bio || "",
@@ -289,6 +290,19 @@ function requireAuth(req, res, next) {
   } catch {
     res.status(401).json({ error: "Authentication is required." });
   }
+}
+
+function requireAdmin(req, res, next) {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+  try {
+    req.account = jwt.verify(token, jwtSecret);
+  } catch {
+    return res.status(401).json({ error: "Authentication is required." });
+  }
+  if (req.account?.role !== "admin") {
+    return res.status(403).json({ error: "Administrator access is required." });
+  }
+  next();
 }
 
 const dataTableNames = {
@@ -636,6 +650,270 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
   }
 });
 
+app.post("/api/auth/admin/login", authRateLimit, async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  const configuredEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const passwordHash = process.env.ADMIN_PASSWORD_HASH || "";
+  if (!configuredEmail || !passwordHash) {
+    return res.status(503).json({ error: "Admin sign-in is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD_HASH on the API server." });
+  }
+  try {
+    if (email !== configuredEmail || !(await bcrypt.compare(password, passwordHash))) {
+      return res.status(401).json({ error: "Invalid administrator credentials." });
+    }
+    res.json({
+      accountType: "admin",
+      email: configuredEmail,
+      token: jwt.sign({ email: configuredEmail, accountType: "admin", role: "admin" }, jwtSecret, { expiresIn: "8h" })
+    });
+  } catch (error) {
+    sendServerError(res, error, "Unable to sign in as administrator.");
+  }
+});
+
+app.get("/api/admin/accounts", requireAdmin, async (_req, res) => {
+  try {
+    const result = await (await getPool()).request().query(`
+      SELECT SignupId AS id, AccountType AS accountType, OrganizationName AS organizationName,
+        Email AS email, Location AS location, AccountStatus AS status, CreatedAt AS createdAt
+      FROM dbo.Signups ORDER BY CreatedAt DESC
+    `);
+    res.json(result.recordset);
+  } catch (error) {
+    sendServerError(res, error, "Unable to load accounts.");
+  }
+});
+
+app.put("/api/admin/accounts/:id/status", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const status = req.body?.status;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+  if (!Number.isSafeInteger(id) || id < 1 || !["active", "suspended"].includes(status)) {
+    return res.status(400).json({ error: "A valid account and status are required." });
+  }
+  try {
+    const pool = await getPool();
+    const result = await pool.request().input("id", sql.Int, id).input("status", sql.NVarChar(20), status)
+      .query(`UPDATE dbo.Signups SET AccountStatus = @status OUTPUT INSERTED.SignupId AS id,
+        INSERTED.AccountType AS accountType, INSERTED.OrganizationName AS organizationName,
+        INSERTED.Email AS email, INSERTED.Location AS location, INSERTED.AccountStatus AS status,
+        INSERTED.CreatedAt AS createdAt WHERE SignupId = @id`);
+    if (!result.recordset[0]) return res.status(404).json({ error: "Account not found." });
+    await pool.request().input("email", sql.NVarChar(320), req.account.email)
+      .input("action", sql.NVarChar(80), status === "suspended" ? "account.suspend" : "account.restore")
+      .input("entityId", sql.NVarChar(100), String(id)).input("reason", sql.NVarChar(1000), reason || null)
+      .query(`INSERT INTO dbo.AdminAuditLog (AdminEmail, Action, EntityType, EntityId, Reason)
+        VALUES (@email, @action, N'account', @entityId, @reason)`);
+    res.json(result.recordset[0]);
+  } catch (error) {
+    sendServerError(res, error, "Unable to update account status.");
+  }
+});
+
+app.put("/api/admin/verifications/:id", requireAdmin, async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const status = req.body?.status;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+  if (!id || id.length > 100 || !["approved", "rejected"].includes(status)) {
+    return res.status(400).json({ error: "A valid verification and decision are required." });
+  }
+  const transaction = new sql.Transaction(await getPool());
+  try {
+    await transaction.begin();
+    const request = new sql.Request(transaction).input("id", sql.NVarChar(100), id);
+    const found = await request.query(`SELECT TOP 1 AccountType, ContactEmail FROM dbo.VerificationRequests
+      WHERE ExternalId = @id OR CONVERT(NVARCHAR(100), VerificationRequestId) = @id`);
+    const application = found.recordset[0];
+    if (!application) {
+      await transaction.rollback();
+      return res.status(404).json({ error: "Verification request not found." });
+    }
+    const profileTable = application.AccountType === "college" ? "Colleges" : "Companies";
+    const profileUpdate = new sql.Request(transaction)
+      .input("email", sql.NVarChar(320), application.ContactEmail)
+      .input("verificationStatus", sql.NVarChar(30), status === "approved" ? "verified" : "rejected");
+    await profileUpdate.query(`UPDATE dbo.${profileTable} SET VerificationStatus = @verificationStatus WHERE LOWER(Email) = LOWER(@email)`);
+    await new sql.Request(transaction)
+      .input("id", sql.NVarChar(100), id)
+      .input("status", sql.NVarChar(30), status)
+      .query(`UPDATE dbo.VerificationRequests SET Status = @status, ReviewedAt = SYSUTCDATETIME()
+        WHERE ExternalId = @id OR CONVERT(NVARCHAR(100), VerificationRequestId) = @id`);
+    await new sql.Request(transaction)
+      .input("email", sql.NVarChar(320), application.ContactEmail)
+      .input("title", sql.NVarChar(200), status === "approved" ? "Organization verified" : "Verification decision updated")
+      .input("message", sql.NVarChar(1000), status === "approved"
+        ? "Your organization verification was approved. The verified status is now active on your profile."
+        : `Your organization verification was not approved. Admin note: ${reason || "Please review your submitted details and contact support if needed."}`)
+      .input("targetPath", sql.NVarChar(500), application.AccountType === "college" ? "/college/college-profile" : "/company")
+      .query(`INSERT INTO dbo.UserNotifications (RecipientEmail, Title, Message, TargetPath)
+        VALUES (@email, @title, @message, @targetPath)`);
+    await new sql.Request(transaction)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("entityId", sql.NVarChar(100), id)
+      .input("action", sql.NVarChar(80), `verification.${status}`)
+      .input("reason", sql.NVarChar(1000), reason || null)
+      .query(`INSERT INTO dbo.AdminAuditLog (AdminEmail, Action, EntityType, EntityId, Reason)
+        VALUES (@email, @action, N'verification-request', @entityId, @reason)`);
+    await transaction.commit();
+    res.json({ saved: true, status });
+  } catch (error) {
+    if (transaction._aborted !== true) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to review verification request.");
+  }
+});
+
+app.get("/api/admin/audit-log", requireAdmin, async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+  try {
+    const result = await (await getPool()).request().input("limit", sql.Int, limit).query(`
+      SELECT TOP (@limit) AdminAuditLogId AS id, AdminEmail AS adminEmail, Action AS action,
+        EntityType AS entityType, EntityId AS entityId, Reason AS reason, DetailsJson AS details,
+        CreatedAt AS createdAt FROM dbo.AdminAuditLog ORDER BY AdminAuditLogId DESC
+    `);
+    res.json(result.recordset);
+  } catch (error) {
+    sendServerError(res, error, "Unable to load the audit log.");
+  }
+});
+
+app.post("/api/admin/audit-log", requireAdmin, async (req, res) => {
+  const action = String(req.body?.action || "").trim().slice(0, 80);
+  const entityType = String(req.body?.entityType || "").trim().slice(0, 80);
+  const entityId = req.body?.entityId == null ? null : String(req.body.entityId).slice(0, 100);
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 1000) : "";
+  if (!action || !entityType) return res.status(400).json({ error: "Action and entity type are required." });
+  try {
+    await (await getPool()).request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("action", sql.NVarChar(80), action)
+      .input("entityType", sql.NVarChar(80), entityType)
+      .input("entityId", sql.NVarChar(100), entityId)
+      .input("reason", sql.NVarChar(1000), reason || null)
+      .query(`INSERT INTO dbo.AdminAuditLog (AdminEmail, Action, EntityType, EntityId, Reason)
+        VALUES (@email, @action, @entityType, @entityId, @reason)`);
+    res.status(201).json({ saved: true });
+  } catch (error) {
+    sendServerError(res, error, "Unable to record admin action.");
+  }
+});
+
+app.post("/api/admin/notifications", requireAdmin, async (req, res) => {
+  const organizationName = String(req.body?.organizationName || "").trim().slice(0, 200);
+  const accountType = req.body?.accountType;
+  const title = String(req.body?.title || "").trim().slice(0, 200);
+  const message = String(req.body?.message || "").trim().slice(0, 1000);
+  const targetPath = typeof req.body?.targetPath === "string" ? req.body.targetPath.slice(0, 500) : null;
+  if (!organizationName || !["company", "college"].includes(accountType) || !title || !message) {
+    return res.status(400).json({ error: "Organization, account type, title, and message are required." });
+  }
+  try {
+    const pool = await getPool();
+    const organizationTable = accountType === "college" ? "Colleges" : "Companies";
+    const organizationColumn = accountType === "college" ? "CollegeName" : "CompanyName";
+    const found = await pool.request()
+      .input("name", sql.NVarChar(200), organizationName)
+      .input("type", sql.NVarChar(20), accountType)
+      .query(`SELECT TOP 1 s.Email FROM dbo.Signups s
+        LEFT JOIN dbo.${organizationTable} o ON LOWER(o.Email) = LOWER(s.Email)
+        WHERE (LOWER(s.OrganizationName) = LOWER(@name) OR LOWER(o.${organizationColumn}) = LOWER(@name))
+          AND s.AccountType = @type AND s.AccountStatus = N'active'
+        ORDER BY s.SignupId`);
+    if (!found.recordset[0]) return res.status(404).json({ error: "Active organization account not found." });
+    await pool.request()
+      .input("email", sql.NVarChar(320), found.recordset[0].Email)
+      .input("title", sql.NVarChar(200), title)
+      .input("message", sql.NVarChar(1000), message)
+      .input("targetPath", sql.NVarChar(500), targetPath)
+      .query(`INSERT INTO dbo.UserNotifications (RecipientEmail, Title, Message, TargetPath)
+        VALUES (@email, @title, @message, @targetPath)`);
+    res.status(201).json({ saved: true });
+  } catch (error) {
+    sendServerError(res, error, "Unable to notify the organization.");
+  }
+});
+
+app.get("/api/notifications", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot receive organization notifications." });
+  }
+  try {
+    const result = await (await getPool()).request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`SELECT TOP 50 UserNotificationId AS id, Title AS title, Message AS message,
+        TargetPath AS [to], CreatedAt AS createdAt FROM dbo.UserNotifications
+        WHERE LOWER(RecipientEmail) = LOWER(@email) ORDER BY UserNotificationId DESC`);
+    res.json(result.recordset.map((item) => ({ ...item, tone: "info" })));
+  } catch (error) {
+    sendServerError(res, error, "Unable to load notifications.");
+  }
+});
+
+app.get("/api/organization/review-data", requireAuth, async (req, res) => {
+  const accountType = req.account.accountType;
+  if (!["college", "company"].includes(accountType)) {
+    return res.status(403).json({ error: "This account cannot view organization review data." });
+  }
+  try {
+    const pool = await getPool();
+    const organizationColumn = accountType === "college" ? "CollegeName" : "CompanyName";
+    const profileTable = accountType === "college" ? "Colleges" : "Companies";
+    const accountResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`SELECT COALESCE(
+        (SELECT TOP 1 ${organizationColumn} FROM dbo.${profileTable} WHERE LOWER(Email) = LOWER(@email)),
+        (SELECT TOP 1 OrganizationName FROM dbo.Signups WHERE LOWER(Email) = LOWER(@email) AND AccountStatus = N'active')
+      ) AS OrganizationName,
+      (SELECT TOP 1 OrganizationName FROM dbo.Signups WHERE LOWER(Email) = LOWER(@email) AND AccountStatus = N'active') AS RegisteredName`);
+    const organizationName = accountResult.recordset[0]?.OrganizationName;
+    const registeredName = accountResult.recordset[0]?.RegisteredName;
+    if (!organizationName) return res.status(404).json({ error: "Active organization account not found." });
+
+    const driveResult = await pool.request()
+      .input("organization", sql.NVarChar(200), organizationName)
+      .input("registeredName", sql.NVarChar(200), registeredName || organizationName)
+      .query(`SELECT * FROM dbo.DriveRequests WHERE ${accountType === "college" ? "CollegeName" : "CompanyName"} IN (@organization, @registeredName) ORDER BY DriveRequestId DESC`);
+    const opportunityResult = accountType === "company"
+      ? await pool.request().input("organization", sql.NVarChar(200), organizationName)
+        .query("SELECT * FROM dbo.Opportunities WHERE CompanyName = @organization ORDER BY OpportunityId DESC")
+      : { recordset: [] };
+    const verificationResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query("SELECT * FROM dbo.VerificationRequests WHERE LOWER(ContactEmail) = LOWER(@email) ORDER BY SubmittedAt DESC");
+    const opportunityReportResult = accountType === "college"
+      ? await pool.request().input("email", sql.NVarChar(320), req.account.email)
+        .query("SELECT * FROM dbo.OpportunityReports WHERE LOWER(ReporterEmail) = LOWER(@email) ORDER BY ReportedAt DESC")
+      : { recordset: [] };
+    const organizationReportResult = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query("SELECT * FROM dbo.OrganizationReports WHERE LOWER(ReporterEmail) = LOWER(@email) ORDER BY ReportedAt DESC");
+    const auditResult = await pool.request().query(`SELECT Action, EntityType, EntityId, Reason, CreatedAt
+      FROM dbo.AdminAuditLog WHERE EntityType IN (N'opportunity', N'drive-request', N'verification-request', N'opportunity-report', N'organization-report')
+      ORDER BY AdminAuditLogId DESC`);
+    const audits = auditResult.recordset;
+    const attachReview = (resource, rows) => rows.map((row) => {
+      const entityId = String(row.id);
+      const auditType = resource === "driveRequests" ? "drive-request"
+        : resource === "verificationRequests" ? "verification-request"
+          : resource === "opportunityReports" ? "opportunity-report"
+            : resource === "opportunities" ? "opportunity" : "organization-report";
+      const audit = audits.find((entry) => entry.EntityType === auditType &&
+        String(entry.EntityId || "").split(",").map((id) => id.trim()).includes(entityId));
+      return audit ? { ...row, reviewReason: audit.Reason || "", reviewedAt: row.reviewedAt || audit.CreatedAt } : row;
+    });
+
+    res.json({
+      opportunities: attachReview("opportunities", opportunityResult.recordset.map(fromOpportunityRow)),
+      driveRequests: attachReview("driveRequests", driveResult.recordset.map((row) => fromGenericRow("driveRequests", row))),
+      verificationRequests: attachReview("verificationRequests", verificationResult.recordset.map((row) => fromGenericRow("verificationRequests", row))),
+      opportunityReports: attachReview("opportunityReports", opportunityReportResult.recordset.map((row) => fromGenericRow("opportunityReports", row))),
+      organizationReports: attachReview("organizationReports", organizationReportResult.recordset.map((row) => fromGenericRow("organizationReports", row)))
+    });
+  } catch (error) {
+    sendServerError(res, error, "Unable to load organization review data.");
+  }
+});
+
 app.post("/api/auth/password-reset/request", authRateLimit, async (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
   if (!email) return res.status(400).json({ error: "Email address is required." });
@@ -915,6 +1193,48 @@ app.put("/api/profiles/:accountType/:email", requireAuth, async (req, res) => {
   }
 });
 
+app.get("/api/college/company-directory", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "college") {
+    return res.status(403).json({ error: "Only college accounts can view the company directory." });
+  }
+  try {
+    const result = await (await getPool()).request().query(`
+      WITH RankedCompanies AS (
+        SELECT c.Email, c.CompanyName, c.Location, c.Industry, c.Services,
+          c.VerificationStatus, c.Website,
+          ROW_NUMBER() OVER (
+            PARTITION BY LOWER(LTRIM(RTRIM(c.CompanyName)))
+            ORDER BY CASE WHEN LOWER(COALESCE(c.VerificationStatus, N'')) IN (N'approved', N'verified') THEN 0 ELSE 1 END,
+              c.UpdatedAt DESC, c.Email
+          ) AS RowNumber
+        FROM dbo.Companies c
+        INNER JOIN dbo.Signups s ON LOWER(s.Email) = LOWER(c.Email)
+        WHERE s.AccountType = N'company' AND s.AccountStatus = N'active'
+      )
+      SELECT Email, CompanyName, Location, Industry, Services, VerificationStatus, Website
+      FROM RankedCompanies
+      WHERE RowNumber = 1
+      ORDER BY CompanyName
+    `);
+    res.json(result.recordset.map((company) => ({
+      id: company.Email,
+      email: company.Email,
+      name: company.CompanyName,
+      industry: company.Industry || "Industry not provided",
+      location: company.Location || "Location not provided",
+      distance: "Distance unavailable",
+      tier: "Company",
+      geoLocation: "Location coordinates unavailable",
+      verified: ["approved", "verified"].includes(String(company.VerificationStatus || "").toLowerCase()),
+      verificationStatus: company.VerificationStatus || "not_submitted",
+      description: company.Services || "Company profile details have not been added yet.",
+      website: company.Website || ""
+    })));
+  } catch (error) {
+    sendServerError(res, error, "Unable to load the company directory.");
+  }
+});
+
 app.get("/api/company-reviews", async (req, res) => {
   try {
     const pool = await getPool();
@@ -935,6 +1255,52 @@ app.get("/api/company-reviews", async (req, res) => {
     })));
   } catch (error) {
     sendServerError(res, error, "Unable to load company reviews.");
+  }
+});
+
+app.put("/api/drive-requests/:id/company-response", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "company") {
+    return res.status(403).json({ error: "Only company accounts can respond to drive requests." });
+  }
+  const id = String(req.params.id || "").trim();
+  const status = req.body?.status;
+  if (!id || id.length > 100 || !["accepted", "rejected"].includes(status)) {
+    return res.status(400).json({ error: "Choose a valid drive request and response." });
+  }
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("id", sql.NVarChar(100), id)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("status", sql.NVarChar(30), status)
+      .query(`UPDATE d SET RequestStatus = @status, UpdatedAt = SYSUTCDATETIME()
+        OUTPUT COALESCE(INSERTED.ExternalId, CONVERT(NVARCHAR(100), INSERTED.DriveRequestId)) AS id,
+          INSERTED.CompanyName AS company,
+          INSERTED.CollegeName AS college, INSERTED.RequestStatus AS status,
+          INSERTED.AdminStatus AS adminStatus, INSERTED.DriveDate AS date
+        FROM dbo.DriveRequests d
+        INNER JOIN dbo.Signups s ON LOWER(s.Email) = LOWER(@email)
+        WHERE (d.ExternalId = @id OR CONVERT(NVARCHAR(100), d.DriveRequestId) = @id)
+          AND d.CompanyName = s.OrganizationName AND s.AccountType = N'company'
+          AND s.AccountStatus = N'active' AND ISNULL(d.AdminStatus, N'approved') = N'approved'
+          AND d.RequestStatus = N'pending'`);
+    const request = result.recordset[0];
+    if (!request) return res.status(404).json({ error: "Approved pending drive request not found for this company." });
+    const collegeAccount = await pool.request()
+      .input("name", sql.NVarChar(200), request.college)
+      .query("SELECT TOP 1 Email FROM dbo.Signups WHERE OrganizationName = @name AND AccountType = N'college' AND AccountStatus = N'active'");
+    if (collegeAccount.recordset[0]) {
+      await pool.request()
+        .input("email", sql.NVarChar(320), collegeAccount.recordset[0].Email)
+        .input("title", sql.NVarChar(200), status === "accepted" ? "Company accepted your drive request" : "Company declined your drive request")
+        .input("message", sql.NVarChar(1000), `${request.company} ${status} your drive request for ${request.date}.`)
+        .input("targetPath", sql.NVarChar(500), "/college#drive-requests")
+        .query(`INSERT INTO dbo.UserNotifications (RecipientEmail, Title, Message, TargetPath)
+          VALUES (@email, @title, @message, @targetPath)`);
+    }
+    res.json(request);
+  } catch (error) {
+    sendServerError(res, error, "Unable to update the drive request.");
   }
 });
 
@@ -2083,6 +2449,155 @@ app.get("/api/student-passports", requireAuth, async (req, res) => {
   }
 });
 
+app.get("/api/applications", requireAuth, async (req, res) => {
+  if (!["college", "company"].includes(req.account.accountType)) {
+    return res.status(403).json({ error: "This account cannot view applications." });
+  }
+
+  try {
+    const request = (await getPool()).request()
+      .input("email", sql.NVarChar(320), req.account.email);
+    const ownerFilter = req.account.accountType === "college"
+      ? "LOWER(a.CollegeEmail) = LOWER(@email)"
+      : "LOWER(a.CompanyEmail) = LOWER(@email)";
+    const result = await request.query(`
+      SELECT a.OpportunityApplicationId AS id, a.OpportunityExternalId AS opportunityId,
+        a.StudentPassportId AS studentPassportId, a.CollegeName AS collegeName,
+        a.CollegeEmail AS collegeEmail, a.CompanyName AS companyName,
+        a.Status AS status, a.AppliedAt AS appliedAt, a.UpdatedAt AS updatedAt,
+        p.StudentName AS studentName, p.ProgramName AS programName,
+        p.GraduationYear AS graduationYear, p.TechnicalSkillsJson AS technicalSkillsJson,
+        o.Title AS opportunityTitle, o.OpportunityType AS opportunityType
+      FROM dbo.OpportunityApplications a
+      INNER JOIN dbo.StudentPassports p ON p.StudentPassportId = a.StudentPassportId
+      LEFT JOIN dbo.Opportunities o ON o.ExternalId = a.OpportunityExternalId
+      WHERE ${ownerFilter}
+      ORDER BY a.AppliedAt DESC, a.OpportunityApplicationId DESC
+    `);
+    res.json(result.recordset.map((row) => ({
+      id: row.id,
+      opportunityId: row.opportunityId,
+      studentPassportId: row.studentPassportId,
+      collegeName: row.collegeName,
+      collegeEmail: row.collegeEmail,
+      companyName: row.companyName,
+      status: row.status,
+      appliedAt: row.appliedAt,
+      updatedAt: row.updatedAt,
+      studentName: ANONYMOUS_STUDENT_LABEL,
+      programName: row.programName,
+      graduationYear: row.graduationYear,
+      technicalSkills: JSON.parse(row.technicalSkillsJson || "[]"),
+      opportunityTitle: row.opportunityTitle || "Opportunity no longer available",
+      opportunityType: row.opportunityType || ""
+    })));
+  } catch (error) {
+    sendServerError(res, error, "Unable to load applications.");
+  }
+});
+
+app.post("/api/applications", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "college") {
+    return res.status(403).json({ error: "Only colleges can submit student applications." });
+  }
+
+  const opportunityId = String(req.body?.opportunityId || "").trim();
+  const studentPassportId = Number(req.body?.studentPassportId);
+  if (!opportunityId || opportunityId.length > 100 || !Number.isSafeInteger(studentPassportId) || studentPassportId < 1) {
+    return res.status(400).json({ error: "Choose a valid opportunity and student passport." });
+  }
+
+  try {
+    const pool = await getPool();
+    const passportResult = await pool.request()
+      .input("id", sql.Int, studentPassportId)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query(`
+        SELECT StudentPassportId, CollegeEmail, CollegeName, StudentName
+        FROM dbo.StudentPassports
+        WHERE StudentPassportId = @id AND LOWER(CollegeEmail) = LOWER(@email)
+      `);
+    const passport = passportResult.recordset[0];
+    if (!passport) return res.status(404).json({ error: "That student passport is not managed by your college." });
+
+    const opportunityResult = await pool.request()
+      .input("id", sql.NVarChar(100), opportunityId)
+      .query(`
+        SELECT ExternalId, CompanyName, Title
+        FROM dbo.Opportunities
+        WHERE ExternalId = @id AND Status = N'verified' AND IsVerified = 1
+          AND (ExpiryDate IS NULL OR ExpiryDate >= CONVERT(date, SYSUTCDATETIME()))
+      `);
+    const opportunity = opportunityResult.recordset[0];
+    if (!opportunity) return res.status(404).json({ error: "This opportunity is unavailable or no longer accepting applications." });
+
+    const companyResult = await pool.request()
+      .input("name", sql.NVarChar(200), opportunity.CompanyName)
+      .query("SELECT Email, CompanyName FROM dbo.Companies WHERE LOWER(CompanyName) = LOWER(@name)");
+    if (companyResult.recordset.length !== 1) {
+      return res.status(409).json({ error: "The listing does not have a unique company account for application tracking." });
+    }
+    const company = companyResult.recordset[0];
+
+    const created = await pool.request()
+      .input("opportunityId", sql.NVarChar(100), opportunity.ExternalId)
+      .input("studentPassportId", sql.Int, studentPassportId)
+      .input("collegeEmail", sql.NVarChar(320), passport.CollegeEmail)
+      .input("collegeName", sql.NVarChar(200), passport.CollegeName)
+      .input("companyEmail", sql.NVarChar(320), company.Email)
+      .input("companyName", sql.NVarChar(200), company.CompanyName)
+      .query(`
+        INSERT INTO dbo.OpportunityApplications
+          (OpportunityExternalId, StudentPassportId, CollegeEmail, CollegeName, CompanyEmail, CompanyName)
+        OUTPUT INSERTED.OpportunityApplicationId AS id, INSERTED.OpportunityExternalId AS opportunityId,
+          INSERTED.StudentPassportId AS studentPassportId, INSERTED.CollegeName AS collegeName,
+          INSERTED.CompanyName AS companyName, INSERTED.Status AS status,
+          INSERTED.AppliedAt AS appliedAt, INSERTED.UpdatedAt AS updatedAt
+        VALUES (@opportunityId, @studentPassportId, @collegeEmail, @collegeName, @companyEmail, @companyName)
+      `);
+    res.status(201).json({
+      ...created.recordset[0],
+      studentName: ANONYMOUS_STUDENT_LABEL,
+      opportunityTitle: opportunity.Title
+    });
+  } catch (error) {
+    if (error.number === 2627 || error.number === 2601) {
+      return res.status(409).json({ error: "This student has already applied to this opportunity." });
+    }
+    sendServerError(res, error, "Unable to submit the application.");
+  }
+});
+
+app.put("/api/applications/:id/status", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "company") {
+    return res.status(403).json({ error: "Only the hiring company can update an application." });
+  }
+  const id = Number(req.params.id);
+  const status = req.body?.status;
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Application ID is invalid." });
+  if (!["reviewing", "shortlisted", "rejected", "accepted"].includes(status)) {
+    return res.status(400).json({ error: "Choose a valid application status." });
+  }
+
+  try {
+    const result = await (await getPool()).request()
+      .input("id", sql.Int, id)
+      .input("email", sql.NVarChar(320), req.account.email)
+      .input("status", sql.NVarChar(20), status)
+      .query(`
+        UPDATE dbo.OpportunityApplications
+        SET Status = @status, UpdatedAt = SYSUTCDATETIME()
+        OUTPUT INSERTED.OpportunityApplicationId AS id, INSERTED.Status AS status,
+          INSERTED.UpdatedAt AS updatedAt
+        WHERE OpportunityApplicationId = @id AND LOWER(CompanyEmail) = LOWER(@email)
+      `);
+    if (!result.recordset[0]) return res.status(404).json({ error: "Application not found for this company." });
+    res.json(result.recordset[0]);
+  } catch (error) {
+    sendServerError(res, error, "Unable to update the application status.");
+  }
+});
+
 app.post("/api/student-passports", requireAuth, async (req, res) => {
   if (req.account.accountType !== "college") {
     return res.status(403).json({ error: "Only colleges can create student passports." });
@@ -2373,6 +2888,7 @@ app.get("/api/student-certificates/verify/:code", async (req, res) => {
     if (!result.recordset[0]) return res.status(404).json({ error: "Certificate record not found." });
     res.json({
       ...result.recordset[0],
+      studentName: ANONYMOUS_STUDENT_LABEL,
       issueDate: toDateInputValue(result.recordset[0].issueDate),
       authenticityNote: "This code confirms a college-submitted certificate record; the issuer has not been independently contacted."
     });
@@ -2559,7 +3075,7 @@ app.get("/api/student-passports/:id/career-insights", requireAuth, async (req, r
     }).filter(Boolean);
 
     res.json({
-      studentName: passport.StudentName,
+      studentName: ANONYMOUS_STUDENT_LABEL,
       programName: passport.ProgramName,
       method: "explainable-skill-overlap",
       opportunities,
@@ -2595,6 +3111,7 @@ app.get("/api/student-internships", requireAuth, async (req, res) => {
       `);
     res.json(result.recordset.map((internship) => ({
       ...internship,
+      studentName: ANONYMOUS_STUDENT_LABEL,
       startDate: toDateInputValue(internship.startDate),
       endDate: toDateInputValue(internship.endDate)
     })));
@@ -2665,6 +3182,7 @@ app.post("/api/student-passports/:id/internships", requireAuth, async (req, res)
     res.status(201).json({
       ...result.recordset[0],
       ...student.recordset[0],
+      studentName: ANONYMOUS_STUDENT_LABEL,
       startDate: toDateInputValue(result.recordset[0].startDate),
       endDate: toDateInputValue(result.recordset[0].endDate)
     });
@@ -3874,7 +4392,10 @@ app.get("/api/mentorship-requests", requireAuth, async (req, res) => {
           OR (@accountType = N'company' AND LOWER(m.CompanyEmail) = LOWER(@email))
         ORDER BY r.CreatedAt DESC
       `);
-    res.json(result.recordset);
+    res.json(result.recordset.map((request) => ({
+      ...request,
+      studentName: ANONYMOUS_STUDENT_LABEL
+    })));
   } catch (error) {
     sendServerError(res, error, "Unable to load mentorship requests.");
   }
@@ -3925,7 +4446,11 @@ app.post("/api/mentors/:id/requests", requireAuth, async (req, res) => {
         INNER JOIN dbo.CompanyMentors m ON m.CompanyMentorId = r.CompanyMentorId
         WHERE r.MentorshipRequestId = @requestId
       `);
-    res.status(201).json({ ...result.recordset[0], ...requestContext.recordset[0] });
+    res.status(201).json({
+      ...result.recordset[0],
+      ...requestContext.recordset[0],
+      studentName: ANONYMOUS_STUDENT_LABEL
+    });
   } catch (error) {
     if (error.number === 2627 || error.number === 2601) {
       return res.status(409).json({ error: "A mentorship request already exists for this student and mentor." });
@@ -4121,7 +4646,10 @@ app.put("/api/mentorship-sessions/:id/feedback", requireAuth, async (req, res) =
   }
 });
 
-app.get("/api/data/:resource", async (req, res) => {
+app.get("/api/data/:resource", (req, res, next) => {
+  if (req.params.resource === "opportunities") return next();
+  return requireAdmin(req, res, next);
+}, async (req, res) => {
   const { resource } = req.params;
   const table = getDataTable(resource);
   if (!table) return res.status(404).json({ error: "Unknown data resource." });
@@ -4139,13 +4667,12 @@ app.get("/api/data/:resource", async (req, res) => {
   }
 });
 
-app.put("/api/data/:resource", async (req, res) => {
+app.put("/api/data/:resource", requireAuth, async (req, res) => {
   const { resource } = req.params;
   const table = getDataTable(resource);
   if (!table || !Array.isArray(req.body)) {
     return res.status(400).json({ error: "A valid data collection is required." });
   }
-  const rows = req.body.map((item) => toGenericRow(resource, item)).filter(Boolean);
   if (resource === "savedOpportunities" || resource === "notificationPreferences") {
     return res.status(400).json({ error: "Use the dedicated endpoint for this resource." });
   }
@@ -4154,6 +4681,56 @@ app.put("/api/data/:resource", async (req, res) => {
   const transaction = new sql.Transaction(pool);
   try {
     await transaction.begin();
+    await new sql.Request(transaction)
+      .input("resource", sql.NVarChar(100), `campusxcompany:data:${resource}`)
+      .query(`EXEC sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000`);
+    let incoming = req.body;
+    if (req.account.role !== "admin") {
+      const existingResult = await new sql.Request(transaction).query(`SELECT * FROM dbo.${table}`);
+      const existingRows = existingResult.recordset;
+      const existingIds = new Set(existingRows.map((row) => String(row.ExternalId)));
+      if (resource === "opportunities") {
+        const accountResult = await new sql.Request(transaction)
+          .input("email", sql.NVarChar(320), req.account.email)
+          .query("SELECT TOP 1 AccountType, OrganizationName FROM dbo.Signups WHERE LOWER(Email) = LOWER(@email) AND AccountStatus = N'active'");
+        const account = accountResult.recordset[0];
+        const companyName = account?.AccountType === "company" ? account.OrganizationName : "";
+        const byId = new Map(existingRows.map((row) => [String(row.ExternalId), row]));
+        const updatedByOwner = new Map();
+        const newByOwner = [];
+        if (companyName) {
+          for (const item of req.body) {
+            if (!item || String(item.company || "").toLowerCase() !== String(companyName).toLowerCase()) continue;
+            const stored = byId.get(String(item.id));
+            if (stored && String(stored.CompanyName).toLowerCase() === String(companyName).toLowerCase()) {
+              const current = fromOpportunityRow(stored);
+              const requestedStatus = ["closed", "pending"].includes(item.status) ? item.status : current.status;
+              updatedByOwner.set(String(item.id), {
+                ...item,
+                verified: requestedStatus === "verified" && current.verified,
+                status: requestedStatus
+              });
+            } else if (!existingIds.has(String(item.id))) {
+              newByOwner.push({ ...item, verified: false, status: "pending" });
+            }
+          }
+        }
+        incoming = existingRows.map((row) => updatedByOwner.get(String(row.ExternalId)) || fromOpportunityRow(row));
+        incoming.push(...newByOwner);
+      } else {
+        // Submission collections are append-only for regular accounts; only admins
+        // can change review state or remove an existing submission.
+        const additions = req.body.filter((item) => item && !existingIds.has(String(item.id)));
+        if (resource === "driveRequests") additions.forEach((item) => { item.adminStatus = "pending"; });
+        if (resource === "verificationRequests") additions.forEach((item) => { item.status = "pending"; });
+        if (["opportunityReports", "organizationReports"].includes(resource)) {
+          additions.forEach((item) => { item.status = "pending"; item.reviewedAt = null; });
+        }
+        const canonicalExisting = existingRows.map((row) => fromGenericRow(resource, row));
+        incoming = [...canonicalExisting, ...additions];
+      }
+    }
+    const rows = incoming.map((item) => toGenericRow(resource, item)).filter(Boolean);
     await new sql.Request(transaction).query(`DELETE FROM dbo.${table}`);
     for (const row of rows) {
       const request = new sql.Request(transaction);

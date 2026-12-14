@@ -9,9 +9,9 @@ import {
   loadOpportunities,
   saveOpportunities
 } from "../Data/opportunities.js";
-import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "../Data/driveRequests.js";
-import { hydrateVerificationRequests, loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
-import { hydrateOrganizationReports, loadOrganizationReports, saveOrganizationReports } from "../Data/organizationReports.js";
+import { loadDriveRequests } from "../Data/driveRequests.js";
+import { loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
+import { loadOrganizationReports, saveOrganizationReports } from "../Data/organizationReports.js";
 import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerificationDocument } from "../Data/verificationRequests.js";
 import NotificationCenter from "../components/NotificationCenter";
 import DriveRequestTimeline from "../components/DriveRequestTimeline";
@@ -189,6 +189,7 @@ function CompanyDashboard() {
   const [editingCompanyProfile, setEditingCompanyProfile] = useState(() => !loadCompanyProfile().email);
   const [verificationRequests, setVerificationRequests] = useState(loadVerificationRequests);
   const [organizationReports, setOrganizationReports] = useState(loadOrganizationReports);
+  const [driveRequestError, setDriveRequestError] = useState("");
   const [reportForm, setReportForm] = useState({ organizationName: "", reason: "Unprofessional conduct", details: "" });
   const [reportFeedback, setReportFeedback] = useState("");
   const [showVerificationForm, setShowVerificationForm] = useState(false);
@@ -238,26 +239,37 @@ function CompanyDashboard() {
       .catch((error) => console.error("Unable to load the company profile.", error));
   }, []);
   useEffect(() => {
-    Promise.all([hydrateOpportunities(), hydrateDriveRequests(), hydrateVerificationRequests(), hydrateOrganizationReports()])
-      .then(([opportunities, requests, verifications, reports]) => {
-        setJobs(getCompanyItems("Job", companyProfile.name, opportunities));
-        setInternships(getCompanyItems("Internship", companyProfile.name, opportunities));
-        setDriveRequests(requests.filter((request) =>
-          request.company === companyProfile.name && (request.adminStatus || "approved") === "approved"
-        ));
-        setVerificationRequests(verifications);
-        setOrganizationReports(reports);
-      })
-      .catch((error) => console.error("Unable to hydrate company data.", error));
+    let current = true;
+    const refreshCompanyReviewData = async () => {
+      try {
+        await hydrateOpportunities();
+        const reviewData = await api.getOrganizationReviewData();
+        if (!current) return;
+        setJobs(getCompanyItems("Job", companyProfile.name, reviewData.opportunities));
+        setInternships(getCompanyItems("Internship", companyProfile.name, reviewData.opportunities));
+        localStorage.setItem("driveRequests", JSON.stringify(reviewData.driveRequests));
+        localStorage.setItem("verificationRequests", JSON.stringify(reviewData.verificationRequests));
+        localStorage.setItem("organizationReports", JSON.stringify(reviewData.organizationReports));
+        setDriveRequests(reviewData.driveRequests.filter((request) => (request.adminStatus || "approved") === "approved"));
+        setRequestsAwaitingAdminReview(reviewData.driveRequests.filter((request) => request.adminStatus === "pending").length);
+        setVerificationRequests(reviewData.verificationRequests);
+        setOrganizationReports(reviewData.organizationReports);
+      } catch (error) {
+        console.error("Unable to load company review updates.", error);
+      }
+    };
+    void refreshCompanyReviewData();
+    const timer = window.setInterval(refreshCompanyReviewData, 30_000);
+    return () => { current = false; window.clearInterval(timer); };
   }, [companyProfile.name]);
   const [driveRequests, setDriveRequests] = useState(() =>
     loadDriveRequests().filter((request) =>
       request.company === companyProfile.name && (request.adminStatus || "approved") === "approved"
     )
   );
-  const requestsAwaitingAdminReview = loadDriveRequests().filter(
+  const [requestsAwaitingAdminReview, setRequestsAwaitingAdminReview] = useState(() => loadDriveRequests().filter(
     (request) => request.company === companyProfile.name && request.adminStatus === "pending"
-  ).length;
+  ).length);
   const collegeConnections = new Set(
     driveRequests
       .filter((request) => request.status === "accepted")
@@ -500,14 +512,21 @@ function CompanyDashboard() {
   const renewExpiredOpportunity = (opportunityId) =>
     updateOpportunityDeadline(opportunityId, getDefaultExpiryDate());
 
-  const updateDriveRequest = (requestId, status) => {
-    const updatedRequests = loadDriveRequests().map((request) =>
-      request.id === requestId ? { ...request, status } : request
-    );
-    saveDriveRequests(updatedRequests);
-    setDriveRequests(updatedRequests.filter((request) =>
-      request.company === companyProfile.name && (request.adminStatus || "approved") === "approved"
-    ));
+  const updateDriveRequest = async (requestId, status) => {
+    setDriveRequestError("");
+    try {
+      const response = await api.updateCompanyDriveRequest(requestId, status);
+      const updatedRequests = loadDriveRequests().map((request) =>
+        String(request.id) === String(requestId) ? { ...request, ...response } : request
+      );
+      localStorage.setItem("driveRequests", JSON.stringify(updatedRequests));
+      setRequestsAwaitingAdminReview(updatedRequests.filter((request) => request.company === companyProfile.name && request.adminStatus === "pending").length);
+      setDriveRequests(updatedRequests.filter((request) =>
+        request.company === companyProfile.name && (request.adminStatus || "approved") === "approved"
+      ));
+    } catch (error) {
+      setDriveRequestError(error.message || "Unable to update the drive request.");
+    }
   };
 
   const submitCollegeReport = (event) => {
@@ -724,6 +743,7 @@ function CompanyDashboard() {
           <Link className={showingInternships ? "company-active-menu" : ""} to="/company#internships">
             Internships
           </Link>
+          <Link to="/company/applications">Applications</Link>
 
           <Link className={showingDriveRequests ? "company-active-menu" : ""} to="/company#drive-requests">
             Drive Requests
@@ -864,6 +884,7 @@ function CompanyDashboard() {
                     {verificationStatusLabel}
                   </span>
                 </div>
+              {latestVerificationRequest?.reviewReason && <p className="verification-note">Admin review: {latestVerificationRequest.reviewReason}</p>}
                 <label>
                   Contact email
                   <input
@@ -897,7 +918,7 @@ function CompanyDashboard() {
                   <input
                     value={companyProfileForm.geoLocation ?? ""}
                     onChange={(event) => setCompanyProfileForm({ ...companyProfileForm, geoLocation: event.target.value })}
-                    placeholder="e.g. 16.3067° N, 80.4365° E"
+                    placeholder="e.g. 16.3067, 80.4365"
                   />
                 </label>
                 <div className="company-profile-wide-field">
@@ -1194,6 +1215,7 @@ function CompanyDashboard() {
             </span>
           </div>
 
+          {driveRequestError && <p className="login-error" role="alert">{driveRequestError}</p>}
           <div className="company-drive-request-list">
             {driveRequests.length === 0 ? (
               <div className="drive-request-empty">
@@ -1223,6 +1245,7 @@ function CompanyDashboard() {
                   )}
                   {request.message && <p className="drive-request-message">{request.message}</p>}
                   <DriveRequestTimeline adminStatus={request.adminStatus} companyStatus={request.status} />
+                  {request.reviewReason && <small className="drive-request-review-note">Admin review: {request.reviewReason}</small>}
                 </div>
                 {request.status === "pending" && (
                   <div className="drive-request-actions">
@@ -1332,7 +1355,7 @@ function CompanyDashboard() {
                       <strong>{report.organizationName}</strong>
                       <span>{report.reason}</span>
                     </div>
-                    <span className={`drive-request-status status-${report.status}`}>{report.status}</span>
+                    <div><span className={`drive-request-status status-${report.status}`}>{report.status}</span>{report.reviewReason && <small className="drive-request-review-note">Admin review: {report.reviewReason}</small>}</div>
                   </article>
                 ))}
             </div>
@@ -1793,6 +1816,7 @@ function CompanyDashboard() {
                         onChange={(event) => updateOpportunityDeadline(item.id, event.target.value)}
                       />
                     </label>
+                    {item.reviewReason && <small className="drive-request-review-note">Admin review: {item.reviewReason}</small>}
                   </span>
                   <div className="company-opportunity-actions">
                     <button
@@ -1892,6 +1916,7 @@ function CompanyDashboard() {
                         onChange={(event) => updateOpportunityDeadline(item.id, event.target.value)}
                       />
                     </label>
+                    {item.reviewReason && <small className="drive-request-review-note">Admin review: {item.reviewReason}</small>}
                   </span>
 
                   <span className="internship-verification">

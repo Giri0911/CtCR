@@ -24,6 +24,12 @@ const featureCards = [
     title: "Actionable insights",
     description: "Track verified listings, monitor approval flows, and keep hiring pipelines transparent for all stakeholders.",
     tone: "orange"
+  },
+  {
+    icon: "✦",
+    title: "Student talent profiles",
+    description: "Help employers discover verified skills, projects, and achievements from campus talent.",
+    tone: "blue"
   }
 ];
 
@@ -51,11 +57,16 @@ function Home() {
 
   return (
     <main className="home-page" id="main-content">
+      <div className="home-utility-bar">
+        <span>Campus to career, connected.</span>
+        <span>For colleges · For companies · For students</span>
+      </div>
       <header className="home-header">
         <Link className="home-brand" to="/" aria-label="CampusXCompany home">
           Campus<span>XCompany</span>
         </Link>
         <nav className="home-nav" aria-label="Account">
+          <Link to="/opportunities">Explore opportunities</Link>
           <Link to="/login">Log in</Link>
           <Link className="home-nav-cta" to="/register">
             Create account

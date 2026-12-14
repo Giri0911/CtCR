@@ -1,0 +1,313 @@
+/* Shared visual system for the campus-to-career workspace. */
+:root {
+  --ink: #172b4d;
+  --muted: #68778d;
+  --line: #e1e8f0;
+  --page: #f4f7fb;
+  --surface: #ffffff;
+  --green: #4263eb;
+  --green-dark: #142544;
+  --green-soft: #eef2ff;
+  --coral: #12a594;
+  --coral-soft: #e5f7f3;
+  --citrus: #ffbf47;
+  --shadow-soft: 0 18px 48px rgb(19 39 71 / 10%);
+  --cx-radius-sm: 10px;
+  --cx-radius-md: 16px;
+  --cx-radius-lg: 24px;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.55;
+}
+
+h1, h2, h3, h4 {
+  color: var(--ink);
+  font-family: inherit;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+button, input, select, textarea { font: inherit; }
+
+button, a, input, select, textarea {
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease,
+    box-shadow 160ms ease, transform 160ms ease;
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible,
+select:focus-visible, textarea:focus-visible {
+  outline: 3px solid rgb(66 99 235 / 35%);
+  outline-offset: 3px;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select, textarea {
+  border: 1px solid #d5deea;
+  border-radius: var(--cx-radius-sm);
+  background-color: #fff;
+  color: var(--ink);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):hover,
+select:hover, textarea:hover { border-color: #aab9ce; }
+
+input::placeholder, textarea::placeholder { color: #8794a8; }
+
+/* Landing */
+.home-page {
+  min-height: 100vh;
+  padding-inline: clamp(20px, 6vw, 96px);
+  background-color: #f7f9fd;
+  background-image:
+    radial-gradient(ellipse at 84% 16%, rgb(66 99 235 / 10%), transparent 32%),
+    radial-gradient(ellipse at 7% 74%, rgb(18 165 148 / 7%), transparent 27%);
+  background-size: auto;
+}
+
+.home-header {
+  min-height: 82px;
+  border-bottom: 1px solid rgb(23 43 77 / 9%);
+}
+
+.home-brand, .login-brand, .applications-brand {
+  color: var(--ink);
+  font-family: inherit;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+.home-brand span, .applications-brand span { color: var(--green); }
+.home-nav a { font-weight: 650; }
+
+.home-nav .home-nav-cta, .home-actions a:first-child {
+  border-radius: 999px;
+  background: var(--green);
+  box-shadow: 0 10px 22px rgb(66 99 235 / 22%);
+}
+
+.home-nav .home-nav-cta:hover, .home-actions a:first-child:hover {
+  background: #3453d1;
+  box-shadow: 0 14px 28px rgb(66 99 235 / 28%);
+  transform: translateY(-2px);
+}
+
+.home-hero { min-height: min(720px, calc(100vh - 82px)); }
+.home-copy h1 { max-width: 650px; font-size: clamp(42px, 5.3vw, 72px); }
+.home-eyebrow { color: #078c80; font-weight: 800; letter-spacing: .16em; }
+.home-description { color: #65758d; font-size: 17px; line-height: 1.75; }
+.home-actions a { border-radius: 999px; }
+
+.dashboard-mockup {
+  border: 1px solid rgb(255 255 255 / 75%);
+  border-radius: 24px;
+  box-shadow: 0 30px 80px rgb(20 37 68 / 18%);
+  transform: rotate(1deg);
+}
+
+.proof-card, .feature-card, .cta-panel { border-radius: var(--cx-radius-md); }
+.proof-card { border: 1px solid rgb(225 232 240 / 85%); background: rgb(255 255 255 / 82%); }
+.feature-card { border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(19 39 71 / 4%); }
+.feature-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-soft); }
+.cta-panel { background: linear-gradient(120deg, #142544, #243d69); }
+.cta-panel h2 { color: white; }
+
+/* Sign-in and registration */
+.auth-page {
+  background-color: #edf2fa;
+  background-image: radial-gradient(ellipse at 12% 14%, rgb(66 99 235 / 14%), transparent 34%),
+    radial-gradient(ellipse at 90% 85%, rgb(18 165 148 / 10%), transparent 32%);
+}
+
+.auth-box {
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--green);
+  border-radius: var(--cx-radius-lg);
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 28px 80px rgb(20 37 68 / 17%);
+}
+
+.auth-box input, .auth-box select { min-height: 48px; border-radius: var(--cx-radius-sm); }
+.auth-box button[type="submit"] { min-height: 48px; border-radius: var(--cx-radius-sm); background: var(--green); }
+.login-shell { border: 1px solid rgb(225 232 240 / 80%); border-radius: 26px; box-shadow: var(--shadow-soft); }
+.login-showcase { background: linear-gradient(145deg, #142544 0%, #203c69 58%, #246c77 100%); }
+.login-panel { background: white; }
+.login-form input { min-height: 48px; border-radius: var(--cx-radius-sm); }
+.login-form button[type="submit"] { min-height: 48px; border-radius: var(--cx-radius-sm); }
+
+/* College, company, and admin workspaces */
+.college-dashboard, .company-dashboard, .admin-dashboard { background: var(--page); }
+.college-dashboard, .company-dashboard { grid-template-columns: 260px minmax(0, 1fr); }
+.sidebar, .company-sidebar, .admin-sidebar {
+  width: 260px;
+  padding: 24px 16px;
+  background: linear-gradient(180deg, #142544 0%, #172e51 100%);
+  box-shadow: 8px 0 28px rgb(20 37 68 / 8%);
+}
+
+.dashboard-logo, .company-dashboard-logo {
+  padding: 6px 10px 28px;
+  color: white;
+  font-family: inherit;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+.dashboard-logo span, .company-dashboard-logo span { color: #78d6c6; }
+.menu-title, .company-menu-title { margin-top: 18px; color: #91a4c3; letter-spacing: .13em; }
+.sidebar a, .company-sidebar a, .admin-sidebar a {
+  min-height: 42px;
+  border-radius: 10px;
+  color: #d3dced;
+  font-weight: 550;
+}
+
+.sidebar a:hover, .company-sidebar a:hover, .admin-sidebar a:hover {
+  background: rgb(255 255 255 / 8%);
+  color: white;
+  transform: translateX(2px);
+}
+
+.sidebar .active-menu, .company-sidebar .company-active-menu, .admin-menu button.active {
+  background: rgb(101 132 237 / 22%);
+  color: white;
+  box-shadow: inset 3px 0 #82d8cb;
+}
+
+.dashboard-main, .company-dashboard-main, .admin-main {
+  min-width: 0;
+  padding: clamp(24px, 3.2vw, 48px);
+}
+
+.dashboard-header, .company-header, .admin-header { margin-bottom: 30px; }
+.dashboard-header h1, .company-header h1, .admin-header h1 { font-size: clamp(28px, 3vw, 38px); }
+.welcome-text, .company-header > div:first-child > p { color: #73829a; font-weight: 750; letter-spacing: .12em; }
+
+.dashboard-stat, .company-stat-card, .stat-card, .college-profile-section,
+.company-profile-card, .company-actions, .company-form-card, .company-opportunities-section,
+.recent-section, .companies-section, .college-closing-soon, .college-listing-reports-section,
+.directory-card, .company-card, .admin-opportunity-card, .admin-drive-request-card {
+  border: 1px solid var(--line);
+  border-radius: var(--cx-radius-md);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(20 37 68 / 4%);
+}
+
+.dashboard-stat:hover, .company-stat-card:hover, .company-card:hover,
+.directory-card:hover, .admin-opportunity-card:hover {
+  border-color: #c6d2e5;
+  box-shadow: 0 16px 34px rgb(20 37 68 / 9%);
+  transform: translateY(-3px);
+}
+
+.section-top, .company-section-heading { margin-bottom: 18px; }
+.section-top h2, .company-section-heading h2 { font-size: 24px; }
+
+/* Opportunity discovery */
+.opportunities-page, .college-page-main, .company-opportunities-main { background: transparent; }
+.opportunities-filters {
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--cx-radius-md);
+  background: white;
+  box-shadow: 0 8px 24px rgb(20 37 68 / 4%);
+}
+
+.opportunities-filters > input, .opportunities-filters > select {
+  min-height: 44px;
+  border: 1px solid #d5deea;
+  border-radius: 10px;
+}
+
+.opportunity-card, .admin-opportunity-card {
+  border: 1px solid var(--line);
+  border-radius: var(--cx-radius-md);
+  background: white;
+  box-shadow: 0 8px 24px rgb(20 37 68 / 5%);
+}
+
+.opportunity-card:hover { border-color: #c6d2e5; box-shadow: var(--shadow-soft); }
+.opportunity-card h2 { font-size: 21px; }
+.verified-badge, .job-label, .internship-label { border-radius: 999px; }
+.college-opportunity-tabs a { border-radius: 999px; }
+.save-opportunity-button { border-radius: 10px; }
+.report-opportunity-button { border-radius: 9px; }
+
+/* Application tracking */
+.applications-topbar {
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px clamp(20px, 6vw, 96px);
+  border-bottom: 1px solid var(--line);
+  background: white;
+}
+
+.applications-brand { font-size: 20px; text-decoration: none; }
+.applications-back-link { color: #52647f; font-size: 14px; font-weight: 700; text-decoration: none; }
+.applications-back-link:hover { color: var(--green); }
+.applications-portal { width: min(1160px, calc(100% - 48px)); margin: 42px auto; }
+.applications-portal-heading { align-items: flex-end; margin-bottom: 28px; }
+.applications-portal-heading h1 { font-size: clamp(28px, 4vw, 38px); }
+.applications-count { border-radius: 999px; background: var(--green-soft); color: #344fae; }
+.application-card, .applications-empty { border-color: var(--line); border-radius: var(--cx-radius-md); box-shadow: 0 10px 28px rgb(20 37 68 / 5%); }
+.application-card h2 { font-size: 21px; }
+.application-status { border-radius: 999px; }
+.application-status-control select, .opportunity-apply-controls select { border-radius: 9px; }
+
+/* Shared form and notification surfaces */
+.company-report-form input, .company-report-form select, .company-report-form textarea,
+.opportunity-report-form select, .opportunity-report-form textarea { border-radius: 9px; }
+.notification-panel, .notification-dropdown { border: 1px solid var(--line); border-radius: var(--cx-radius-md); box-shadow: var(--shadow-soft); }
+
+@media (max-width: 900px) {
+  .home-hero { min-height: 0; padding-block: 64px; }
+  .home-copy h1 { font-size: clamp(40px, 8vw, 60px); }
+  .dashboard-main, .company-dashboard-main, .admin-main { padding: 24px; }
+}
+
+@media (max-width: 750px) {
+  .college-dashboard, .company-dashboard { grid-template-columns: minmax(0, 1fr); }
+  .sidebar, .company-sidebar {
+    width: 100%;
+    border-radius: 0 0 16px 16px;
+    box-shadow: 0 8px 24px rgb(20 37 68 / 9%);
+  }
+  .dashboard-main, .company-dashboard-main { padding: 22px 16px 36px; }
+  .home-page { padding-inline: 20px; }
+  .applications-portal { width: calc(100% - 32px); margin: 28px auto; }
+}
+
+@media (max-width: 560px) {
+  .home-header { min-height: 68px; }
+  .home-brand { font-size: 20px; }
+  .home-nav { gap: 10px; }
+  .home-nav a { font-size: 13px; }
+  .home-hero { padding-block: 44px; }
+  .home-copy h1 { font-size: clamp(36px, 11vw, 50px); }
+  .home-description { font-size: 15px; }
+  .dashboard-main, .company-dashboard-main { padding-inline: 14px; }
+  .applications-topbar { min-height: 64px; padding-inline: 16px; }
+  .applications-brand { font-size: 18px; }
+  .applications-portal-heading { align-items: flex-start; }
+  .opportunities-filters { padding: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

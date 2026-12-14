@@ -5,6 +5,8 @@ export const authApi = {
     request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) }).then(storeToken),
   login: (payload) =>
     request("/api/auth/login", { method: "POST", body: JSON.stringify(payload) }).then(storeToken),
+  adminLogin: (payload) =>
+    request("/api/auth/admin/login", { method: "POST", body: JSON.stringify(payload) }).then(storeToken),
   requestPasswordReset: (email) =>
     request("/api/auth/password-reset/request", {
       method: "POST",

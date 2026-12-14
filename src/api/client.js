@@ -1,4 +1,5 @@
 import { authApi } from "./auth.js";
+import { applicationsApi } from "./applications.js";
 import { analyticsApi } from "./analytics.js";
 import { companyReviewsApi } from "./companyReviews.js";
 import { digitalMousApi } from "./digitalMous.js";
@@ -14,6 +15,7 @@ import { studentPassportsApi } from "./studentPassports.js";
 
 export const api = {
   ...authApi,
+  ...applicationsApi,
   ...analyticsApi,
   ...companyReviewsApi,
   ...digitalMousApi,

@@ -25,6 +25,21 @@ The application is served at `http://localhost:3000`, and the API at
 configured SQL Server is reachable. The frontend defaults to the local API;
 set `NEXT_PUBLIC_API_URL` to the reachable API base URL when hosting the
 frontend elsewhere.
+
+Configure administrator access in `server/.env` with `ADMIN_EMAIL` and
+`ADMIN_PASSWORD_HASH`. Generate a bcrypt hash locally with:
+
+```bash
+cd server
+node -e "require('bcrypt').hash(process.argv[1], 12).then(console.log)" "your-admin-password"
+```
+
+Set the resulting hash as `ADMIN_PASSWORD_HASH`; do not use a normal college or
+company login as an administrator. The admin workspace supports account
+suspension and restoration, moderation queues, seven-day activity trends,
+paginated CSV exports, duplicate report grouping, and an audit history.
+Organization decision notices appear in college and company notification
+centers. Its schema is created by the server's normal database initialization.
 Set `NEXT_PUBLIC_SITE_URL` to the deployed frontend URL for sitemap and
 robots metadata.
 

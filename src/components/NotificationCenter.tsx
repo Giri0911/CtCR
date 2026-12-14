@@ -11,6 +11,7 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
   const [dismissedIds, setDismissedIds] = useState(() => new Set());
   const [isHydrated, setIsHydrated] = useState(false);
   const [preferenceError, setPreferenceError] = useState("");
+  const [accountNotifications, setAccountNotifications] = useState([]);
   const centerRef = useRef(null);
   const popoverRef = useRef(null);
   const triggerRef = useRef(null);
@@ -20,10 +21,11 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
     () => (Array.isArray(notifications) ? notifications.filter(Boolean) : []),
     [notifications]
   );
-  const notificationEntries = useMemo(() => safeNotifications.map((notification, index) => ({
+  const combinedNotifications = useMemo(() => [...accountNotifications, ...safeNotifications], [accountNotifications, safeNotifications]);
+  const notificationEntries = useMemo(() => combinedNotifications.map((notification, index) => ({
     notification,
     id: String(notification.id || `${notification.title || "update"}-${index}`)
-  })), [safeNotifications]);
+  })), [combinedNotifications]);
   const visibleNotifications = notificationEntries.filter(({ id }) => !dismissedIds.has(id));
   const unreadCount = visibleNotifications.filter((notification) =>
     !readIds.has(notification.id)
@@ -46,6 +48,9 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
       if (!["college", "company"].includes(scope) ||
           !sessionStorage.getItem("campusxcompany.token")) return;
       try {
+        const accountUpdates = await api.getUserNotifications();
+        if (!current) return;
+        setAccountNotifications(Array.isArray(accountUpdates) ? accountUpdates : []);
         const preferences = await api.getNotificationPreferences(scope);
         if (!current) return;
         setReadIds(new Set(preferences.readIds));
@@ -72,6 +77,17 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
       window.clearTimeout(hydrationTimer);
     };
   }, [scope, storagePrefix]);
+
+  useEffect(() => {
+    if (!["college", "company"].includes(scope) || !sessionStorage.getItem("campusxcompany.token")) return undefined;
+    let current = true;
+    const timer = window.setInterval(() => {
+      api.getUserNotifications()
+        .then((updates) => { if (current) setAccountNotifications(Array.isArray(updates) ? updates : []); })
+        .catch((error) => console.error("Unable to refresh organization notifications.", error));
+    }, 30_000);
+    return () => { current = false; window.clearInterval(timer); };
+  }, [scope]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -204,7 +220,7 @@ function NotificationCenter({ notifications, label = "Notifications", scope = "d
               <span className="notification-empty-icon" aria-hidden="true">✓</span>
               <strong>You’re all caught up</strong>
               <p>New updates will appear here.</p>
-              {safeNotifications.length > 0 && dismissedIds.size > 0 && (
+              {(safeNotifications.length > 0 || accountNotifications.length > 0) && dismissedIds.size > 0 && (
                 <button type="button" className="notification-restore" onClick={restoreDismissed}>
                   Restore dismissed updates
                 </button>

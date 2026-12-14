@@ -30,11 +30,14 @@ export function loadVerificationRequests() {
   }
 }
 
-export function saveVerificationRequests(requests) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-  api.saveCollection("verificationRequests", requests).catch((error) =>
-    console.error("Unable to sync verification requests with the database.", error)
-  );
+export async function saveVerificationRequests(requests, { strict = false } = {}) {
+  try {
+    await api.saveCollection("verificationRequests", requests);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
+  } catch (error) {
+    if (strict) throw error;
+    console.error("Unable to sync verification requests with the database.", error);
+  }
 }
 
 export async function hydrateVerificationRequests() {

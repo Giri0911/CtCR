@@ -1,6 +1,7 @@
  "use client";
 
 import { useEffect, useState } from "react";
+import { api } from "../api/client.js";
 import {
   hydrateOpportunities,
   isOpportunityExpired,
@@ -13,6 +14,45 @@ import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "../D
 import { hydrateVerificationRequests, loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
 import NotificationCenter from "../components/NotificationCenter";
 import { Link } from "../next-router-compat";
+
+function hasAdminSession() {
+  try {
+    const token = sessionStorage.getItem("campusxcompany.token");
+    if (!token) return false;
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return payload.role === "admin" && (!payload.exp || payload.exp * 1000 > Date.now());
+  } catch {
+    return false;
+  }
+}
+
+function groupReports(reports, keyFor) {
+  const groups = new Map();
+  reports.forEach((report) => {
+    const key = keyFor(report);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(report);
+  });
+  return [...groups.values()].map((items) => ({ ...items[0], reportIds: items.map((item) => item.id), reportCount: items.length, reports: items }));
+}
+
+function downloadCsv(rows, fileName) {
+  if (!rows.length) return;
+  const columns: string[] = [...new Set<string>(rows.flatMap((row) => Object.keys(row)))];
+  const quote = (value) => {
+    const text = String(value ?? "");
+    const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const csv = [columns.map(quote).join(","), ...rows.map((row) => columns.map((key) => quote(row[key])).join(","))].join("\r\n");
+  const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
 
 function AdminDashboard() {
   const [opportunities, setOpportunities] = useState(loadOpportunities);
@@ -28,7 +68,22 @@ function AdminDashboard() {
   const [reportSearch, setReportSearch] = useState("");
   const [organizationReportFilter, setOrganizationReportFilter] = useState("All");
   const [organizationReportSearch, setOrganizationReportSearch] = useState("");
+  const [isAdmin, setIsAdmin] = useState(hasAdminSession);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminLoginError, setAdminLoginError] = useState("");
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [accounts, setAccounts] = useState([]);
+  const [accountQuery, setAccountQuery] = useState("");
+  const [auditLog, setAuditLog] = useState([]);
+  const [adminLoadError, setAdminLoadError] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [driveSearch, setDriveSearch] = useState("");
+  const [driveStatusFilter, setDriveStatusFilter] = useState("All");
+  const pageSize = 12;
+  useEffect(() => { setIsAdmin(hasAdminSession()); }, []);
   useEffect(() => {
+    if (!isAdmin) return;
     Promise.all([
       hydrateOpportunities(),
       hydrateOpportunityReports(),
@@ -42,9 +97,53 @@ function AdminDashboard() {
       setDriveRequests(nextDriveRequests);
       setVerificationRequests(nextVerificationRequests);
     }).catch((error) => console.error("Unable to hydrate admin data.", error));
-  }, []);
+  }, [isAdmin]);
+
+  const signInAsAdmin = async (event) => {
+    event.preventDefault();
+    setAdminBusy(true);
+    setAdminLoginError("");
+    try {
+      await api.adminLogin({ email: adminEmail.trim(), password: adminPassword });
+      setAdminPassword("");
+      setIsAdmin(true);
+    } catch (error) {
+      setAdminLoginError(error.message || "Unable to sign in as administrator.");
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const loadAdminAccounts = async () => {
+    setAdminLoadError("");
+    try { setAccounts(await api.getAdminAccounts()); }
+    catch (error) { setAdminLoadError(error.message || "Unable to load accounts."); }
+  };
+  const loadAdminAuditLog = async () => {
+    setAdminLoadError("");
+    try { setAuditLog(await api.getAdminAuditLog()); }
+    catch (error) { setAdminLoadError(error.message || "Unable to load the audit log."); }
+  };
+  const notifyOrganization = (organizationName, accountType, title, message, targetPath) => {
+    if (!organizationName || !["college", "company"].includes(accountType)) return;
+    api.sendAdminNotification({ organizationName, accountType, title, message, targetPath })
+      .catch((error) => setAdminLoadError(error.message || "Could not notify the organization."));
+  };
+  const setAccountStatus = async (account) => {
+    const nextStatus = account.status === "suspended" ? "active" : "suspended";
+    const reason = window.prompt(`Reason for ${nextStatus === "active" ? "restoring" : "suspending"} ${account.organizationName}:`);
+    if (reason === null) return;
+    try {
+      const updated = await api.updateAdminAccountStatus(account.id, { status: nextStatus, reason });
+      setAccounts((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (error) {
+      setAdminLoadError(error.message || "Unable to update account status.");
+    }
+  };
 
   const verifyOpportunity = (id) => {
+    const reason = window.prompt("Reason for verifying this opportunity:");
+    if (reason === null) return;
     const updated = opportunities.map((item) =>
       item.id === id
         ? {
@@ -57,9 +156,14 @@ function AdminDashboard() {
 
     saveOpportunities(updated);
     setOpportunities(updated);
+    const item = opportunities.find((entry) => entry.id === id);
+    notifyOrganization(item?.company, "company", "Opportunity verified", `“${item?.title || "Your opportunity"}” has been approved and is visible to colleges.`, "/company");
+    api.recordAdminAction({ action: "opportunity.verify", entityType: "opportunity", entityId: id, reason }).then(() => loadAdminAuditLog()).catch((error) => setAdminLoadError(error.message));
   };
 
   const rejectOpportunity = (id) => {
+    const reason = window.prompt("Reason for rejecting this opportunity:");
+    if (reason === null) return;
     const updated = opportunities.map((item) =>
       item.id === id
         ? {
@@ -70,13 +174,20 @@ function AdminDashboard() {
         : item
     );
 
-    saveOpportunities(updated);
-    setOpportunities(updated);
+    const withReason = updated.map((item) => item.id === id ? { ...item, reviewReason: reason } : item);
+    saveOpportunities(withReason);
+    setOpportunities(withReason);
+    const item = opportunities.find((entry) => entry.id === id);
+    notifyOrganization(item?.company, "company", "Opportunity needs updates", `“${item?.title || "Your opportunity"}” was not approved. Admin note: ${reason || "Please review the listing and update it."}`, "/company");
+    api.recordAdminAction({ action: "opportunity.reject", entityType: "opportunity", entityId: id, reason }).then(() => loadAdminAuditLog()).catch((error) => setAdminLoadError(error.message));
   };
 
   const reviewOpportunityReport = (reportId, status) => {
-    const report = opportunityReports.find((item) => item.id === reportId);
+    const reportIds = Array.isArray(reportId) ? reportId : [reportId];
+    const report = opportunityReports.find((item) => reportIds.includes(item.id));
     if (!report) return;
+    const reason = window.prompt(`Reason for ${status === "removed" ? "removing the listing" : "dismissing this report"}:`);
+    if (reason === null) return;
 
     if (status === "removed") {
       const updatedOpportunities = opportunities.map((item) =>
@@ -87,40 +198,66 @@ function AdminDashboard() {
       saveOpportunities(updatedOpportunities);
       setOpportunities(updatedOpportunities);
     }
+    notifyOrganization(report.company, "company", status === "removed" ? "Opportunity removed after review" : "Opportunity report reviewed", status === "removed"
+      ? `“${report.title || "Your opportunity"}” was removed after a report review. Admin note: ${reason || "Please contact support if you have questions."}`
+      : `A report about “${report.title || "your opportunity"}” was dismissed.`, "/company");
 
     const updatedReports = opportunityReports.map((item) =>
-      item.id === reportId
-        ? { ...item, status, reviewedAt: new Date().toISOString() }
+      reportIds.includes(item.id)
+        ? { ...item, status, reviewReason: reason, reviewedAt: new Date().toISOString() }
         : item
     );
     saveOpportunityReports(updatedReports);
     setOpportunityReports(updatedReports);
+    api.recordAdminAction({ action: `listing-report.${status}`, entityType: "opportunity-report", entityId: reportIds.join(","), reason }).then(() => loadAdminAuditLog()).catch((error) => setAdminLoadError(error.message));
   };
 
   const reviewOrganizationReport = (reportId, status) => {
+    const reportIds = Array.isArray(reportId) ? reportId : [reportId];
+    const reason = window.prompt(`Reason for ${status === "dismissed" ? "dismissing" : "marking reviewed"} this organization report:`);
+    if (reason === null) return;
     const updatedReports = organizationReports.map((report) =>
-      report.id === reportId
-        ? { ...report, status, reviewedAt: new Date().toISOString() }
+      reportIds.includes(report.id)
+        ? { ...report, status, reviewReason: reason, reviewedAt: new Date().toISOString() }
         : report
     );
     saveOrganizationReports(updatedReports);
     setOrganizationReports(updatedReports);
+    const reviewedReport = updatedReports.find((item) => reportIds.includes(item.id));
+    notifyOrganization(reviewedReport?.organizationName, reviewedReport?.accountType || "company", "Organization report reviewed", `A report concerning your organization was reviewed. Admin note: ${reason || "No additional details were provided."}`, reviewedReport?.accountType === "college" ? "/college" : "/company");
+    api.recordAdminAction({ action: `organization-report.${status}`, entityType: "organization-report", entityId: reportIds.join(","), reason }).then(() => loadAdminAuditLog()).catch((error) => setAdminLoadError(error.message));
   };
 
   const reviewDriveRequest = (id, adminStatus) => {
+    const reason = window.prompt(`Reason for ${adminStatus === "approved" ? "approving" : "rejecting"} this drive request:`);
+    if (reason === null) return;
     const updated = driveRequests.map((request) =>
-      request.id === id ? { ...request, adminStatus } : request
+      request.id === id ? { ...request, adminStatus, adminReviewReason: reason, reviewedAt: new Date().toISOString() } : request
     );
     saveDriveRequests(updated);
     setDriveRequests(updated);
+    const request = driveRequests.find((item) => item.id === id);
+    notifyOrganization(request?.college, "college", adminStatus === "approved" ? "Drive request approved" : "Drive request declined", `Your drive request for ${request?.company || "the company"} was ${adminStatus}. Admin note: ${reason || "No additional details were provided."}`, "/college");
+    if (adminStatus === "approved") {
+      notifyOrganization(request?.company, "company", "Drive request ready for review", `${request?.college || "A college"} requested a campus drive on ${request?.date || "a preferred date"}. The request is approved and ready for your response. Admin note: ${reason || "No additional details were provided."}`, "/company#drive-requests");
+    }
+    api.recordAdminAction({ action: `drive-request.${adminStatus}`, entityType: "drive-request", entityId: id, reason }).then(() => loadAdminAuditLog()).catch((error) => setAdminLoadError(error.message));
   };
 
-  const reviewVerificationApplication = (id, status) => {
+  const reviewVerificationApplication = async (id, status) => {
     const application = verificationRequests.find((request) => request.id === id);
     if (!application) return;
+    const reason = window.prompt(`Reason for ${status === "approved" ? "approving" : "rejecting"} this verification:`);
+    if (reason === null) return;
+    try {
+      await api.reviewAdminVerification(id, { status, reason });
+    } catch (error) {
+      setAdminLoadError(error.message || "Unable to save verification decision.");
+      return;
+    }
 
     const updatedRequests = verificationRequests.map((request) =>
-      request.id === id ? { ...request, status, reviewedAt: new Date().toISOString() } : request
+      request.id === id ? { ...request, status, reviewReason: reason, reviewedAt: new Date().toISOString() } : request
     );
     const profileKey = application.accountType === "college" ? "collegeProfile" : "companyProfile";
 
@@ -141,6 +278,7 @@ function AdminDashboard() {
 
     saveVerificationRequests(updatedRequests);
     setVerificationRequests(updatedRequests);
+    void loadAdminAuditLog();
   };
 
   const filteredOpportunitiesByCategory =
@@ -275,6 +413,54 @@ function AdminDashboard() {
     ].some((value) => value?.toLowerCase().includes(query));
     return matchesStatus && matchesSearch;
   });
+  const groupedOpportunityReports = groupReports(filteredOpportunityReports, (report) =>
+    report.opportunityId != null ? `listing:${report.opportunityId}` : `listing:${String(report.company || "").toLowerCase()}:${String(report.title || "").toLowerCase()}`
+  );
+  const groupedOrganizationReports = groupReports(filteredOrganizationReports, (report) =>
+    `organization:${String(report.accountType || "").toLowerCase()}:${String(report.organizationName || "").toLowerCase()}`
+  );
+  const filteredDriveRequests = driveRequests.filter((request) => {
+    const status = request.adminStatus || "approved";
+    const query = driveSearch.trim().toLowerCase();
+    return (driveStatusFilter === "All" || status === driveStatusFilter) && (!query || [request.college, request.company, request.message, ...(request.departments || [])].some((value) => String(value || "").toLowerCase().includes(query)));
+  });
+  const filteredAccounts = accounts.filter((account) => !accountQuery || [account.organizationName, account.email, account.location, account.accountType, account.status].some((value) => String(value || "").toLowerCase().includes(accountQuery.trim().toLowerCase())));
+  const activeQueue = filter === "Accounts" ? filteredAccounts
+    : filter === "Audit Log" ? auditLog
+      : filter === "Drive Requests" ? filteredDriveRequests
+        : filter === "Organization Verification" ? filteredVerificationRequests
+          : filter === "Reported Listings" ? groupedOpportunityReports
+            : filter === "Organization Reports" ? groupedOrganizationReports
+              : filteredOpportunities;
+  const pageCount = Math.max(1, Math.ceil(activeQueue.length / pageSize));
+  const exportRows = activeQueue.map((item) => {
+    const row = { ...item };
+    delete row.documents;
+    delete row.reportIds;
+    delete row.reports;
+    return item.reports ? { ...row, reportCount: item.reports.length, reporters: item.reports.map((report) => report.reportedBy).filter(Boolean).join("; "), reasons: item.reports.map((report) => report.reason).join("; ") } : row;
+  });
+  const trendDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - (6 - index));
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const records = [
+      ...opportunities.map((item) => item.createdAt),
+      ...opportunityReports.map((item) => item.reportedAt),
+      ...organizationReports.map((item) => item.reportedAt),
+      ...verificationRequests.map((item) => item.submittedAt),
+      ...driveRequests.map((item) => item.createdAt)
+    ];
+    return { key, label: date.toLocaleDateString(undefined, { weekday: "short" }), count: records.filter((value) => {
+      if (!value) return false;
+      const recordDate = new Date(value);
+      const recordKey = `${recordDate.getFullYear()}-${String(recordDate.getMonth() + 1).padStart(2, "0")}-${String(recordDate.getDate()).padStart(2, "0")}`;
+      return recordKey === key;
+    }).length };
+  });
+  const maxTrendCount = Math.max(1, ...trendDays.map((day) => day.count));
+  useEffect(() => { setCurrentPage(1); }, [filter, opportunitySearch, verificationSearch, verificationFilter, reportSearch, reportFilter, organizationReportSearch, organizationReportFilter, accountQuery, driveSearch, driveStatusFilter]);
   const adminNotifications = [
     ...(pendingVerificationRequests > 0 ? [{
       id: "pending-verification",
@@ -335,6 +521,28 @@ function AdminDashboard() {
     "Reported Listings": "Review concerns reported about job and internship listings.",
     "Organization Reports": "Review concerns reported about organizations in the company directory."
   }[filter] || "Review CampusXCompany activity.";
+
+  if (!isAdmin) {
+    return (
+      <main className="auth-page login-page" id="main-content">
+        <section className="login-panel" aria-labelledby="admin-login-heading">
+          <div className="login-form-content">
+            <p className="login-form-eyebrow">ADMINISTRATION</p>
+            <h1 id="admin-login-heading">Administrator sign in</h1>
+            <p className="login-form-intro">Use your configured admin credentials to open the moderation workspace.</p>
+            <form className="login-form" onSubmit={signInAsAdmin}>
+              <label htmlFor="admin-email">Admin email</label>
+              <input id="admin-email" type="email" autoComplete="username" required value={adminEmail} onChange={(event) => setAdminEmail(event.target.value)} />
+              <label htmlFor="admin-password">Password</label>
+              <input id="admin-password" type="password" autoComplete="current-password" required value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
+              {adminLoginError && <p className="login-error" role="alert">{adminLoginError}</p>}
+              <button type="submit" disabled={adminBusy}>{adminBusy ? "Signing in…" : "Sign in to admin"}</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <div className="admin-dashboard">
@@ -447,6 +655,13 @@ function AdminDashboard() {
             Organization Reports{pendingOrganizationReports > 0 ? ` (${pendingOrganizationReports})` : ""}
           </button>
 
+          <button type="button" className={filter === "Accounts" ? "active" : ""} onClick={() => { setFilter("Accounts"); void loadAdminAccounts(); }}>
+            Account Management
+          </button>
+          <button type="button" className={filter === "Audit Log" ? "active" : ""} onClick={() => { setFilter("Audit Log"); void loadAdminAuditLog(); }}>
+            Audit Log
+          </button>
+
         </div>
 
         <nav className="admin-portal-links" aria-label="Other CampusXCompany pages">
@@ -475,8 +690,11 @@ function AdminDashboard() {
           </div>
 
           <NotificationCenter notifications={adminNotifications} scope="admin" />
+          <button type="button" className="reject-btn" onClick={() => { api.logout(); setIsAdmin(false); }}>Sign out</button>
 
         </div>
+
+        {adminLoadError && <p className="login-error" role="alert">{adminLoadError} <button type="button" onClick={() => setAdminLoadError("")}>Dismiss</button></p>}
 
         {pending > 0 && filter !== "Pending" && (
           <section className="admin-review-banner" aria-label="Pending moderation queue">
@@ -517,9 +735,22 @@ function AdminDashboard() {
           </section>
         )}
 
+        {filter === "All" && (
+          <section className="admin-activity-trend" aria-labelledby="admin-activity-title">
+            <div className="admin-section-heading"><div><h2 id="admin-activity-title">Platform activity</h2><p>New listings, reports, verification requests, and drive requests over the last 7 days.</p></div><strong>{trendDays.reduce((sum, day) => sum + day.count, 0)} updates</strong></div>
+            <div className="admin-trend-bars" role="list" aria-label="Daily activity for the last seven days">
+              {trendDays.map((day) => <div className="admin-trend-day" role="listitem" key={day.key} aria-label={`${day.label}: ${day.count} updates`}><strong>{day.count}</strong><span className="admin-trend-track"><i style={{ height: `${Math.max(8, (day.count / maxTrendCount) * 100)}%` }} /></span><small>{day.label}</small></div>)}
+            </div>
+          </section>
+        )}
+
         {/* Statistics */}
 
-        {filter === "Organization Verification" ? (
+        {filter === "Accounts" ? (
+          <div className="admin-stats"><div className="admin-stat"><span>Total accounts</span><strong>{accounts.length}</strong></div><div className="admin-stat"><span>Active</span><strong>{accounts.filter((account) => account.status === "active").length}</strong></div><div className="admin-stat"><span>Suspended</span><strong>{accounts.filter((account) => account.status === "suspended").length}</strong></div></div>
+        ) : filter === "Audit Log" ? (
+          <div className="admin-stats"><div className="admin-stat"><span>Recorded actions</span><strong>{auditLog.length}</strong></div></div>
+        ) : filter === "Organization Verification" ? (
           <div className="admin-stats">
             <div className="admin-stat">
               <span>Total Applications</span>
@@ -636,7 +867,8 @@ function AdminDashboard() {
 
           <div className="admin-section-heading">
             <h2>
-              {filter === "Drive Requests"
+              {filter === "Accounts" || filter === "Audit Log" ? filter
+                : filter === "Drive Requests"
                 ? "College Drive Requests"
                 : filter === "Organization Verification"
                   ? "Verification Applications"
@@ -651,22 +883,25 @@ function AdminDashboard() {
                       : `${filter} Opportunities`}
             </h2>
             <span>
-              {filter === "Drive Requests"
-                ? `${driveRequests.length} ${driveRequests.length === 1 ? "request" : "requests"}`
+              {filter === "Accounts" ? `${accounts.length} accounts`
+                : filter === "Audit Log" ? `${auditLog.length} recent actions`
+                : filter === "Drive Requests"
+                ? `${filteredDriveRequests.length} ${filteredDriveRequests.length === 1 ? "request" : "requests"}`
                 : filter === "Organization Verification"
                   ? `${filteredVerificationRequests.length} ${filteredVerificationRequests.length === 1 ? "application" : "applications"}`
                   : filter === "Organization Reports"
-                    ? `${filteredOrganizationReports.length} ${filteredOrganizationReports.length === 1 ? "report" : "reports"}`
+                    ? `${groupedOrganizationReports.length} organization group${groupedOrganizationReports.length === 1 ? "" : "s"}`
                   : filter === "Reported Listings"
-                    ? `${filteredOpportunityReports.length} ${filteredOpportunityReports.length === 1 ? "report" : "reports"}`
+                    ? `${groupedOpportunityReports.length} listing group${groupedOpportunityReports.length === 1 ? "" : "s"}`
                   : `${filteredOpportunities.length} opportunities`}
             </span>
+            <button type="button" className="verify-btn" onClick={() => downloadCsv(exportRows, `admin-${filter.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`)}>Export CSV</button>
           </div>
 
           {filter !== "Drive Requests" &&
             filter !== "Organization Verification" &&
             filter !== "Reported Listings" &&
-            filter !== "Organization Reports" && (
+            filter !== "Organization Reports" && filter !== "Accounts" && filter !== "Audit Log" && (
               <div className="admin-opportunity-search">
                 <input
                   type="search"
@@ -681,7 +916,19 @@ function AdminDashboard() {
               </div>
             )}
 
-          {filter === "Organization Reports" ? (
+          {filter === "Accounts" ? (
+            <>
+              <div className="verification-review-controls"><input type="search" value={accountQuery} onChange={(event) => setAccountQuery(event.target.value)} placeholder="Search name, email, location..." aria-label="Search accounts" /><button type="button" onClick={() => void loadAdminAccounts()}>Refresh</button></div>
+              {adminLoadError && <p className="login-error" role="alert">{adminLoadError}</p>}
+              {filteredAccounts.length === 0 ? <div className="admin-empty"><h3>No accounts found</h3><p>Try another search.</p></div> : <div className="admin-opportunity-list">{filteredAccounts.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((account) => <article className="admin-opportunity-card" key={account.id}><div className="admin-opportunity-info"><div className="admin-title-row"><h3>{account.organizationName}</h3><span className={`admin-drive-status admin-drive-${account.status}`}>{account.status}</span></div><p className="admin-company">{account.accountType} · {account.email}</p><div className="admin-details"><span>{account.location}</span><span>Joined {account.createdAt ? new Date(account.createdAt).toLocaleDateString() : "Date unavailable"}</span></div></div><div className="admin-actions"><button className={account.status === "suspended" ? "verify-btn" : "reject-btn"} onClick={() => void setAccountStatus(account)}>{account.status === "suspended" ? "Restore account" : "Suspend account"}</button></div></article>)}</div>}
+            </>
+          ) : filter === "Audit Log" ? (
+            <>
+              <div className="verification-review-controls"><button type="button" onClick={() => void loadAdminAuditLog()}>Refresh audit log</button></div>
+              {adminLoadError && <p className="login-error" role="alert">{adminLoadError}</p>}
+              {auditLog.length === 0 ? <div className="admin-empty"><h3>No recorded actions</h3><p>Account changes and moderation actions will appear here.</p></div> : <div className="admin-opportunity-list">{auditLog.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((entry) => <article className="admin-opportunity-card" key={entry.id}><div className="admin-opportunity-info"><div className="admin-title-row"><h3>{entry.action}</h3><span className="admin-drive-status">{entry.entityType}</span></div><p className="admin-company">{entry.adminEmail} · {entry.entityId || "—"}</p><div className="admin-details"><span>{entry.reason || "No reason supplied"}</span><span>{entry.createdAt ? new Date(entry.createdAt).toLocaleString() : "Date unavailable"}</span></div></div></article>)}</div>}
+            </>
+          ) : filter === "Organization Reports" ? (
             <>
               <div className="verification-review-controls">
                 <input
@@ -712,35 +959,38 @@ function AdminDashboard() {
                 </div>
               ) : (
                 <div className="admin-opportunity-list">
-                  {[...filteredOrganizationReports]
+                  {[...groupedOrganizationReports]
                     .sort((first, second) => {
-                      if (first.status === "pending" && second.status !== "pending") return -1;
-                      if (second.status === "pending" && first.status !== "pending") return 1;
+                      const firstPending = first.reports.some((entry) => entry.status === "pending");
+                      const secondPending = second.reports.some((entry) => entry.status === "pending");
+                      if (firstPending && !secondPending) return -1;
+                      if (secondPending && !firstPending) return 1;
                       return (second.reportedAt || "").localeCompare(first.reportedAt || "");
                     })
+                    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                     .map((report) => (
-                      <article className="admin-opportunity-card admin-report-card" key={report.id}>
+                      <article className="admin-opportunity-card admin-report-card" key={report.organizationName}>
                         <div className="admin-opportunity-info">
                           <div className="admin-title-row">
                             <h3>{report.organizationName}</h3>
-                            <span className={`admin-drive-status admin-drive-${report.status}`}>
-                              {report.status === "pending" ? "Awaiting review" : report.status}
+                            <span className={`admin-drive-status admin-drive-${report.reports.some((entry) => entry.status === "pending") ? "pending" : report.status}`}>
+                              {report.reports.some((entry) => entry.status === "pending") ? "Awaiting review" : report.status}
                             </span>
                           </div>
                           <p className="admin-company">{report.organizationLocation}</p>
-                          <p className="admin-report-reporter">Reported by {report.reportedBy}</p>
+                          <p className="admin-report-reporter">{report.reportCount} report{report.reportCount === 1 ? "" : "s"} grouped for this organization</p>
                           <div className="admin-details">
-                            <span>Reason: {report.reason}</span>
+                            {report.reports.map((entry) => <span key={entry.id}>Reason: {entry.reason}{entry.reportedBy ? ` · ${entry.reportedBy}` : ""}</span>)}
                             <span>Reported: {report.reportedAt ? new Date(report.reportedAt).toLocaleString() : "Date unavailable"}</span>
                             <span>{report.details}</span>
                           </div>
                         </div>
-                        {report.status === "pending" && (
+                        {report.reports.some((entry) => entry.status === "pending") && (
                           <div className="admin-actions">
-                            <button className="verify-btn" onClick={() => reviewOrganizationReport(report.id, "dismissed")}>
+                            <button className="verify-btn" onClick={() => reviewOrganizationReport(report.reports.filter((entry) => entry.status === "pending").map((entry) => entry.id), "dismissed")}>
                               Dismiss
                             </button>
-                            <button className="reject-btn" onClick={() => reviewOrganizationReport(report.id, "reviewed")}>
+                            <button className="reject-btn" onClick={() => reviewOrganizationReport(report.reports.filter((entry) => entry.status === "pending").map((entry) => entry.id), "reviewed")}>
                               Mark reviewed
                             </button>
                           </div>
@@ -786,19 +1036,22 @@ function AdminDashboard() {
               </div>
             ) : (
               <div className="admin-opportunity-list">
-                {[...filteredOpportunityReports]
+                {[...groupedOpportunityReports]
                   .sort((first, second) => {
-                    if (first.status === "pending" && second.status !== "pending") return -1;
-                    if (second.status === "pending" && first.status !== "pending") return 1;
+                    const firstPending = first.reports.some((entry) => entry.status === "pending");
+                    const secondPending = second.reports.some((entry) => entry.status === "pending");
+                    if (firstPending && !secondPending) return -1;
+                    if (secondPending && !firstPending) return 1;
                     return (second.reportedAt || "").localeCompare(first.reportedAt || "");
                   })
+                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                   .map((report) => (
-                    <article className="admin-opportunity-card admin-report-card" key={report.id}>
+                    <article className="admin-opportunity-card admin-report-card" key={report.opportunityId || `${report.company}-${report.title}`}>
                       <div className="admin-opportunity-info">
                         <div className="admin-title-row">
                           <h3>{report.title}</h3>
-                          <span className={`admin-drive-status admin-drive-${report.status === "pending" ? "pending" : report.status}`}>
-                            {report.status === "pending"
+                          <span className={`admin-drive-status admin-drive-${report.reports.some((entry) => entry.status === "pending") ? "pending" : report.status}`}>
+                            {report.reports.some((entry) => entry.status === "pending")
                               ? "Awaiting review"
                               : report.status === "removed"
                                 ? "Listing removed"
@@ -811,19 +1064,19 @@ function AdminDashboard() {
                           {report.company}{report.type ? ` · ${report.type}` : ""}
                           {report.opportunityId != null ? ` · Listing #${report.opportunityId}` : ""}
                         </p>
-                        {report.reportedBy && <p className="admin-report-reporter">Reported by {report.reportedBy}</p>}
+                        <p className="admin-report-reporter">{report.reportCount} report{report.reportCount === 1 ? "" : "s"} grouped for this listing</p>
                         <div className="admin-details">
-                          <span>Reason: {report.reason}</span>
+                          {report.reports.map((entry) => <span key={entry.id}>Reason: {entry.reason}{entry.reportedBy ? ` · ${entry.reportedBy}` : ""}</span>)}
                           <span>Reported: {report.reportedAt ? new Date(report.reportedAt).toLocaleString() : "Date unavailable"}</span>
                           {report.details && <span>{report.details}</span>}
                         </div>
                       </div>
-                      {report.status === "pending" && (
+                      {report.reports.some((entry) => entry.status === "pending") && (
                         <div className="admin-actions">
-                          <button className="verify-btn" onClick={() => reviewOpportunityReport(report.id, "dismissed")}>
+                          <button className="verify-btn" onClick={() => reviewOpportunityReport(report.reports.filter((entry) => entry.status === "pending").map((entry) => entry.id), "dismissed")}>
                             Dismiss
                           </button>
-                          <button className="reject-btn" onClick={() => reviewOpportunityReport(report.id, "removed")}>
+                          <button className="reject-btn" onClick={() => reviewOpportunityReport(report.reports.filter((entry) => entry.status === "pending").map((entry) => entry.id), "removed")}>
                             Remove listing
                           </button>
                         </div>
@@ -870,6 +1123,7 @@ function AdminDashboard() {
                     if (second.status === "pending" && first.status !== "pending") return 1;
                     return (second.submittedAt || "").localeCompare(first.submittedAt || "");
                   })
+                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                   .map((request) => (
                     <article className="admin-opportunity-card admin-verification-card" key={request.id}>
                       <div className="admin-opportunity-info">
@@ -928,18 +1182,23 @@ function AdminDashboard() {
             )}
             </>
           ) : filter === "Drive Requests" ? (
-            driveRequests.length === 0 ? (
+            <>
+            <div className="verification-review-controls">
+              <input type="search" value={driveSearch} onChange={(event) => setDriveSearch(event.target.value)} placeholder="Search colleges, companies, messages..." aria-label="Search drive requests" />
+              <select value={driveStatusFilter} onChange={(event) => setDriveStatusFilter(event.target.value)} aria-label="Filter drive requests by status"><option value="All">All statuses</option><option value="pending">Pending review</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
+            </div>
+            {filteredDriveRequests.length === 0 ? (
               <div className="admin-empty">
-                <h3>No drive requests to review</h3>
-                <p>New requests from colleges will appear here.</p>
+                <h3>{driveRequests.length === 0 ? "No drive requests to review" : "No matching drive requests"}</h3>
+                <p>{driveRequests.length === 0 ? "New requests from colleges will appear here." : "Try another search or status."}</p>
               </div>
             ) : (
               <div className="admin-opportunity-list">
-                {[...driveRequests].sort((first, second) => {
+                {[...filteredDriveRequests].sort((first, second) => {
                   if (first.adminStatus === "pending" && second.adminStatus !== "pending") return -1;
                   if (second.adminStatus === "pending" && first.adminStatus !== "pending") return 1;
                   return (second.createdAt || "").localeCompare(first.createdAt || "");
-                }).map((request) => {
+                }).slice((currentPage - 1) * pageSize, currentPage * pageSize).map((request) => {
                   const reviewStatus = request.adminStatus || "approved";
                   return (
                     <article className="admin-opportunity-card admin-drive-request-card" key={request.id}>
@@ -985,7 +1244,8 @@ function AdminDashboard() {
                   );
                 })}
               </div>
-            )
+            )}
+            </>
           ) : filteredOpportunities.length === 0 ? (
 
             <div className="admin-empty">
@@ -999,7 +1259,7 @@ function AdminDashboard() {
 
             <div className="admin-opportunity-list">
 
-              {filteredOpportunities.map((item) => (
+              {filteredOpportunities.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((item) => (
 
                 <div
                   className="admin-opportunity-card"
@@ -1134,6 +1394,13 @@ function AdminDashboard() {
 
             </div>
 
+          )}
+
+          {activeQueue.length > pageSize && (
+            <nav className="admin-pagination" aria-label="Queue pages">
+              <span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, activeQueue.length)} of {activeQueue.length}</span>
+              <div><button type="button" disabled={currentPage <= 1} onClick={() => setCurrentPage((page) => page - 1)}>Previous</button><span>Page {currentPage} of {pageCount}</span><button type="button" disabled={currentPage >= pageCount} onClick={() => setCurrentPage((page) => page + 1)}>Next</button></div>
+            </nav>
           )}
 
         </div>

@@ -19,6 +19,37 @@ BEGIN
     );
 END;
 
+IF OBJECT_ID(N'dbo.AdminAuditLog', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.AdminAuditLog
+    (
+        AdminAuditLogId BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AdminAuditLog PRIMARY KEY,
+        AdminEmail NVARCHAR(320) NOT NULL,
+        Action NVARCHAR(80) NOT NULL,
+        EntityType NVARCHAR(80) NOT NULL,
+        EntityId NVARCHAR(100) NULL,
+        Reason NVARCHAR(1000) NULL,
+        DetailsJson NVARCHAR(MAX) NULL,
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_AdminAuditLog_CreatedAt DEFAULT SYSUTCDATETIME()
+    );
+END;
+
+IF OBJECT_ID(N'dbo.UserNotifications', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.UserNotifications
+    (
+        UserNotificationId BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_UserNotifications PRIMARY KEY,
+        RecipientEmail NVARCHAR(320) NOT NULL,
+        Title NVARCHAR(200) NOT NULL,
+        Message NVARCHAR(1000) NOT NULL,
+        TargetPath NVARCHAR(500) NULL,
+        CreatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_UserNotifications_CreatedAt DEFAULT SYSUTCDATETIME()
+    );
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_UserNotifications_RecipientCreated' AND object_id = OBJECT_ID(N'dbo.UserNotifications'))
+    CREATE INDEX IX_UserNotifications_RecipientCreated ON dbo.UserNotifications (RecipientEmail, CreatedAt DESC);
+
 IF OBJECT_ID(N'dbo.PasswordResetTokens', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.PasswordResetTokens
@@ -385,6 +416,27 @@ BEGIN
         CONSTRAINT UQ_StudentCertificates_VerificationCode UNIQUE (VerificationCode),
         CONSTRAINT CK_StudentCertificates_FileSize CHECK (FileSizeBytes BETWEEN 1 AND 307200),
         CONSTRAINT CK_StudentCertificates_ContentType CHECK (ContentType IN (N'application/pdf', N'image/jpeg', N'image/png'))
+    );
+END;
+
+IF OBJECT_ID(N'dbo.OpportunityApplications', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.OpportunityApplications
+    (
+        OpportunityApplicationId INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_OpportunityApplications PRIMARY KEY,
+        OpportunityExternalId NVARCHAR(100) NOT NULL,
+        StudentPassportId INT NOT NULL,
+        CollegeEmail NVARCHAR(320) NOT NULL,
+        CollegeName NVARCHAR(200) NOT NULL,
+        CompanyEmail NVARCHAR(320) NOT NULL,
+        CompanyName NVARCHAR(200) NOT NULL,
+        Status NVARCHAR(20) NOT NULL CONSTRAINT DF_OpportunityApplications_Status DEFAULT N'submitted',
+        AppliedAt DATETIME2(0) NOT NULL CONSTRAINT DF_OpportunityApplications_AppliedAt DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_OpportunityApplications_UpdatedAt DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_OpportunityApplications_Passports FOREIGN KEY (StudentPassportId)
+            REFERENCES dbo.StudentPassports (StudentPassportId) ON DELETE CASCADE,
+        CONSTRAINT UQ_OpportunityApplications_StudentOpportunity UNIQUE (StudentPassportId, OpportunityExternalId),
+        CONSTRAINT CK_OpportunityApplications_Status CHECK (Status IN (N'submitted', N'reviewing', N'shortlisted', N'rejected', N'accepted'))
     );
 END;
 
@@ -759,6 +811,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IndustryProjectProgre
         ON dbo.IndustryProjectProgressUpdates (IndustryProjectId, CreatedAt DESC);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StudentPassports_CollegePublic' AND object_id = OBJECT_ID(N'dbo.StudentPassports'))
     CREATE INDEX IX_StudentPassports_CollegePublic ON dbo.StudentPassports (CollegeEmail, IsPublic);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_OpportunityApplications_CompanyStatus' AND object_id = OBJECT_ID(N'dbo.OpportunityApplications'))
+    CREATE INDEX IX_OpportunityApplications_CompanyStatus ON dbo.OpportunityApplications (CompanyEmail, Status, AppliedAt DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_OpportunityApplications_College' AND object_id = OBJECT_ID(N'dbo.OpportunityApplications'))
+    CREATE INDEX IX_OpportunityApplications_College ON dbo.OpportunityApplications (CollegeEmail, AppliedAt DESC);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StudentCertificates_Passport' AND object_id = OBJECT_ID(N'dbo.StudentCertificates'))
     CREATE INDEX IX_StudentCertificates_Passport ON dbo.StudentCertificates (StudentPassportId);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_StudentAssessmentAttempts_Passport' AND object_id = OBJECT_ID(N'dbo.StudentAssessmentAttempts'))

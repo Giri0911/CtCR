@@ -6,7 +6,7 @@ const DEFAULT_CENTER = { latitude: 20.5937, longitude: 78.9629 };
 
 function parseCoordinates(value) {
   const match = value?.trim().match(
-    /^(-?\d+(?:\.\d+)?)\s*°?\s*([NS])?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EW])?$/i
+    /^([+-]?\d+(?:\.\d+)?)\s*(?:\u00C2?\u00B0)?\s*([NS])?\s*,\s*([+-]?\d+(?:\.\d+)?)\s*(?:\u00C2?\u00B0)?\s*([EW])?$/i
   );
   if (!match) return null;
 
@@ -64,6 +64,7 @@ export default function OrganizationLocationMap({
   const [isAddressSearchOpen, setIsAddressSearchOpen] = useState(false);
   const [addressSearch, setAddressSearch] = useState("");
   const [isSearching, setIsSearching] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
   const [mapError, setMapError] = useState("");
 
   useEffect(() => {
@@ -241,6 +242,29 @@ export default function OrganizationLocationMap({
     }
   };
 
+  const useCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setMapError("Location access is not available in this browser.");
+      return;
+    }
+
+    setIsLocating(true);
+    setMapError("");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        onGeoLocationChangeRef.current?.(formatCoordinates(coords.latitude, coords.longitude));
+        setIsLocating(false);
+      },
+      (error) => {
+        setMapError(error.code === error.PERMISSION_DENIED
+          ? "Location permission was denied. Allow location access or place the pin on the map."
+          : "Unable to get your location. Try searching for an address or place the pin on the map.");
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 60_000, timeout: 12_000 }
+    );
+  };
+
   return (
     <section className="organization-location-map" aria-label={`${name} location map`}>
       <div className="organization-location-map-heading">
@@ -255,13 +279,23 @@ export default function OrganizationLocationMap({
         {editable ? (
           <div className="organization-location-map-actions">
             {isPickerOpen && (
-              <button
-                className="organization-location-search"
-                type="button"
-                onClick={toggleAddressSearch}
-              >
-                {isAddressSearchOpen ? "Close search" : "Find address"}
-              </button>
+              <>
+                <button
+                  className="organization-location-search"
+                  type="button"
+                  onClick={useCurrentLocation}
+                  disabled={isLocating}
+                >
+                  {isLocating ? "Locating..." : "Use current location"}
+                </button>
+                <button
+                  className="organization-location-search"
+                  type="button"
+                  onClick={toggleAddressSearch}
+                >
+                  {isAddressSearchOpen ? "Close search" : "Find address"}
+                </button>
+              </>
             )}
             <button
               className="organization-location-toggle"

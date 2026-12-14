@@ -13,11 +13,14 @@ export function loadDriveRequests() {
   }
 }
 
-export function saveDriveRequests(requests) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-  api.saveCollection("driveRequests", requests).catch((error) =>
-    console.error("Unable to sync drive requests with the database.", error)
-  );
+export async function saveDriveRequests(requests, { strict = false } = {}) {
+  try {
+    await api.saveCollection("driveRequests", requests);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
+  } catch (error) {
+    if (strict) throw error;
+    console.error("Unable to sync drive requests with the database.", error);
+  }
 }
 
 export async function hydrateDriveRequests() {

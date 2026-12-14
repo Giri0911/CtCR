@@ -261,6 +261,10 @@ button {
   display: none;
 }
 
+.dashboard-main.company-reports-only > :not(#company-reports) {
+  display: none;
+}
+
 .dashboard-header,
 .company-header {
   min-height: 60px;
@@ -2538,6 +2542,35 @@ textarea:focus {
   align-items: stretch;
 }
 
+.college-sidebar-features {
+  display: grid;
+  gap: 3px;
+}
+
+.college-sidebar-features > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.college-sidebar-features > summary::-webkit-details-marker {
+  display: none;
+}
+
+.college-sidebar-features > summary::after {
+  content: "+";
+  float: right;
+  font-size: 13px;
+}
+
+.college-sidebar-features[open] > summary::after {
+  content: "−";
+}
+
+.college-sidebar-feature-links {
+  display: grid;
+  gap: 3px;
+}
+
 .admin-portal-links {
   display: grid;
   gap: 4px;
@@ -2607,6 +2640,14 @@ textarea:focus {
     grid-column: 1 / -1;
     margin: 5px 8px 0;
     font-size: 9px;
+  }
+
+  .college-sidebar-features {
+    grid-column: 1 / -1;
+  }
+
+  .college-sidebar-feature-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .college-sidebar-nav a {
@@ -7530,4 +7571,161 @@ body {
   .industry-projects-wide {
     grid-column: auto;
   }
+}
+.applications-portal {
+  width: min(1120px, calc(100% - 40px));
+  margin: 36px auto;
+  color: #172033;
+}
+
+.applications-portal-heading,
+.application-card-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.applications-portal-heading {
+  margin-bottom: 24px;
+}
+
+.applications-eyebrow {
+  margin: 0 0 8px;
+  color: #147d72;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+
+.applications-portal-heading h1,
+.applications-portal-heading h2,
+.application-card h2,
+.applications-empty h2 {
+  margin: 0;
+}
+
+.applications-portal-heading > div > p:last-child,
+.application-role,
+.applications-empty p {
+  color: #667085;
+}
+
+.applications-count {
+  flex: none;
+  border-radius: 999px;
+  background: #e5f3f0;
+  color: #176b5c;
+  padding: 8px 14px;
+  font-weight: 700;
+}
+
+.applications-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+}
+
+.application-card,
+.applications-empty {
+  border: 1px solid #e4e7ec;
+  border-radius: 16px;
+  background: #fff;
+  padding: 20px;
+  box-shadow: 0 8px 24px rgb(16 24 40 / 5%);
+}
+
+.application-card-topline time {
+  color: #667085;
+  font-size: 13px;
+}
+
+.application-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #f2f4f7;
+  color: #344054;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.application-status.status-shortlisted,
+.application-status.status-accepted { background: #e7f7ed; color: #187343; }
+.application-status.status-rejected { background: #fff0f0; color: #b42318; }
+.application-status.status-reviewing { background: #fff5db; color: #8c5a00; }
+
+.application-card h2 { margin-top: 16px; font-size: 20px; }
+.application-role { margin: 6px 0 16px; }
+
+.application-details {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.application-details dt { color: #667085; font-size: 12px; }
+.application-details dd { margin: 3px 0 0; font-weight: 600; }
+
+.application-skills,
+.opportunity-apply-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.application-skills { margin-top: 16px; }
+.application-skills span { border-radius: 999px; background: #f2f4f7; padding: 5px 9px; font-size: 12px; }
+
+.application-status-control,
+.opportunity-apply-actions > label {
+  display: grid;
+  gap: 7px;
+  margin-top: 18px;
+  color: #475467;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.application-status-control select,
+.opportunity-apply-controls select {
+  min-height: 40px;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #fff;
+  padding: 8px 10px;
+  color: #172033;
+}
+
+.applications-message { color: #187343; }
+.applications-message.error { color: #b42318; }
+.opportunity-apply-actions { margin: 12px 0; }
+.opportunity-apply-actions > p { margin: 8px 0 0; font-size: 13px; }
+.opportunity-apply-controls { margin-top: 8px; }
+.opportunity-apply-controls select { flex: 1 1 220px; }
+.opportunity-apply-controls button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: #176b5c;
+  color: white;
+  padding: 9px 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.opportunity-apply-controls button:disabled { cursor: not-allowed; opacity: .55; }
+.opportunity-apply-feedback { color: #187343; overflow-wrap: anywhere; }
+
+.college-dashboard .college-applications-portal {
+  width: 100%;
+  margin: 20px 0 0;
+}
+
+@media (max-width: 600px) {
+  .applications-portal { width: min(100% - 24px, 1120px); margin: 24px auto; }
+  .applications-portal-heading { align-items: flex-start; flex-direction: column; }
+  .application-card { padding: 16px; }
 }

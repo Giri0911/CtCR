@@ -3,16 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "../next-router-compat";
 import "../App.css";
-import { hydrateDriveRequests, loadDriveRequests, saveDriveRequests } from "../Data/driveRequests.js";
-import { hydrateOpportunityReports, loadOpportunityReports } from "../Data/opportunityReports.js";
-import { hydrateOrganizationReports, saveOrganizationReports } from "../Data/organizationReports.js";
+import { loadDriveRequests, saveDriveRequests } from "../Data/driveRequests.js";
+import { loadOpportunityReports } from "../Data/opportunityReports.js";
+import { saveOrganizationReports } from "../Data/organizationReports.js";
 import {
   hydrateOpportunities,
   isOpportunityActive,
   isInternshipOpportunity,
   loadOpportunities
 } from "../Data/opportunities.js";
-import { hydrateVerificationRequests, loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
+import { loadVerificationRequests, saveVerificationRequests } from "../Data/verificationRequests.js";
 import { MAX_VERIFICATION_DOCUMENTS, MAX_VERIFICATION_DOCUMENT_SIZE, readVerificationDocument } from "../Data/verificationRequests.js";
 import { getCollegeProgramNames, matchCompanyToCollege } from "../Data/recommendations.js";
 import { useHydrationReady } from "../hooks/useHydrationReady.js";
@@ -102,6 +102,9 @@ function CollegeDashboard() {
   const [selectedDepartments, setSelectedDepartments] = useState([]);
   const [otherDepartment, setOtherDepartment] = useState("");
   const [driveRequests, setDriveRequests] = useState(loadDriveRequests);
+  const [companies, setCompanies] = useState([]);
+  const [companiesLoading, setCompaniesLoading] = useState(true);
+  const [companiesLoadError, setCompaniesLoadError] = useState("");
   const [opportunityReports, setOpportunityReports] = useState(loadOpportunityReports);
   const [organizationReports, setOrganizationReports] = useState([]);
   const [reportForm, setReportForm] = useState({ organizationName: "", reason: "Unprofessional conduct", details: "" });
@@ -148,17 +151,56 @@ function CollegeDashboard() {
   }, []);
 
   useEffect(() => {
-    Promise.all([hydrateDriveRequests(), hydrateOpportunities(), hydrateVerificationRequests(), hydrateOpportunityReports(), hydrateOrganizationReports()])
-      .then(([requests, opportunities, verifications, reports, organizationReportsData]) => {
-        setDriveRequests(requests);
-        setVerificationRequests(verifications);
-        setOpportunityReports(reports);
-        setOrganizationReports(organizationReportsData);
-        setCollegeName((current) => current || profile.name || "");
-        void opportunities;
-      })
-      .catch((error) => console.error("Unable to hydrate college data.", error));
+    let current = true;
+    const refreshReviewData = async () => {
+      try {
+        const reviewData = await api.getOrganizationReviewData();
+        if (!current) return;
+        setDriveRequests(reviewData.driveRequests);
+        setVerificationRequests(reviewData.verificationRequests);
+        setOpportunityReports(reviewData.opportunityReports);
+        setOrganizationReports(reviewData.organizationReports);
+        localStorage.setItem("driveRequests", JSON.stringify(reviewData.driveRequests));
+        localStorage.setItem("verificationRequests", JSON.stringify(reviewData.verificationRequests));
+        localStorage.setItem("opportunityReports", JSON.stringify(reviewData.opportunityReports));
+        localStorage.setItem("organizationReports", JSON.stringify(reviewData.organizationReports));
+        setCollegeName((name) => name || profile.name || "");
+      } catch (error) {
+        console.error("Unable to load college review updates.", error);
+      }
+    };
+    void refreshReviewData();
+    const timer = window.setInterval(refreshReviewData, 30_000);
+    return () => { current = false; window.clearInterval(timer); };
   }, [profile.name]);
+
+  useEffect(() => {
+    if (showingProfile) {
+      setCompaniesLoading(false);
+      return;
+    }
+    let current = true;
+    const refreshCompanies = async () => {
+      const [companyResult] = await Promise.allSettled([
+        api.getCollegeCompanyDirectory(),
+        hydrateOpportunities()
+      ]);
+      if (!current) return;
+      if (companyResult.status === "fulfilled") {
+        setCompanies(Array.isArray(companyResult.value) ? companyResult.value : []);
+        setCompaniesLoadError("");
+      } else {
+        setCompaniesLoadError(companyResult.reason?.message || "Unable to load companies.");
+      }
+      setCompaniesLoading(false);
+    };
+    void refreshCompanies();
+    const timer = window.setInterval(refreshCompanies, 30_000);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [showingProfile]);
 
   useEffect(() => {
     setCollegeName(profile.name || "");
@@ -180,53 +222,6 @@ function CollegeDashboard() {
   const verifiedOpportunities = opportunities.filter(
     (item) => item.verified && isOpportunityActive(item)
   );
-
-  const companies = [
-    {
-      name: "TechNova Technologies",
-      industry: "Software",
-      location: "Guntur",
-      geoLocation: "16.3067° N, 80.4365° E",
-      distance: "8 km",
-      jobs: 5,
-      internships: 2,
-      tier: "Tier 1",
-      verified: true
-    },
-    {
-      name: "GreenGrid Solutions",
-      industry: "Energy",
-      location: "Vijayawada",
-      geoLocation: "16.5062° N, 80.6480° E",
-      distance: "12 km",
-      jobs: 3,
-      internships: 1,
-      tier: "Tier 2",
-      verified: true
-    },
-    {
-      name: "FinEdge Services",
-      industry: "Finance",
-      location: "Guntur",
-      geoLocation: "16.3067° N, 80.4365° E",
-      distance: "18 km",
-      jobs: 7,
-      internships: 3,
-      tier: "Tier 2",
-      verified: true
-    },
-    {
-      name: "CoreWorks Industries",
-      industry: "Manufacturing",
-      location: "Tenali",
-      geoLocation: "16.2396° N, 80.6496° E",
-      distance: "22 km",
-      jobs: 2,
-      internships: 1,
-      tier: "Tier 3",
-      verified: false
-    }
-  ];
 
   const selectedCompanyData = companies.find((company) => company.name === selectedCompany) || null;
 
@@ -261,7 +256,7 @@ function CollegeDashboard() {
     .slice(0, 3);
   const connectedCompanies = new Set(
     driveRequests
-      .filter((request) => request.status === "accepted")
+      .filter((request) => request.status === "accepted" && (request.adminStatus || "approved") === "approved")
       .map((request) => request.company)
   ).size;
   const myOpportunityReports = opportunityReports
@@ -296,7 +291,7 @@ function CollegeDashboard() {
     hasCollegePrograms ? second.recommendation.score - first.recommendation.score : 0
   );
 
-  const sendDriveRequest = (event) => {
+  const sendDriveRequest = async (event) => {
     event.preventDefault();
     const request = {
       id: Date.now(),
@@ -315,17 +310,22 @@ function CollegeDashboard() {
       status: "pending",
       createdAt: new Date().toISOString()
     };
-    const updatedRequests = [...loadDriveRequests(), request];
-    saveDriveRequests(updatedRequests);
-    setDriveRequests(updatedRequests);
-    setRequestFeedback(`Drive request sent to ${selectedCompany}.`);
-    setSelectedCompany("");
-    setCollegeName(profile.name || "");
-    setDriveDate("");
-    setExpectedStudents("");
-    setDriveNote("");
-    setSelectedDepartments([]);
-    setOtherDepartment("");
+    const updatedRequests = [...driveRequests, request];
+    setRequestFeedback("");
+    try {
+      await saveDriveRequests(updatedRequests, { strict: true });
+      setDriveRequests(updatedRequests);
+      setRequestFeedback(`Drive request sent to ${selectedCompany}.`);
+      setSelectedCompany("");
+      setCollegeName(profile.name || "");
+      setDriveDate("");
+      setExpectedStudents("");
+      setDriveNote("");
+      setSelectedDepartments([]);
+      setOtherDepartment("");
+    } catch (error) {
+      setRequestFeedback(error.message || "Unable to send the drive request. Please try again.");
+    }
   };
 
   const submitCompanyReport = (event) => {
@@ -458,7 +458,7 @@ function CollegeDashboard() {
     setProfileSaveError("");
   };
 
-  const submitVerificationApplication = (event) => {
+  const submitVerificationApplication = async (event) => {
     event.preventDefault();
     if (verificationForm.documents.length === 0) {
       setVerificationForm((current) => ({ ...current, error: "Attach at least one accreditation document." }));
@@ -479,11 +479,18 @@ function CollegeDashboard() {
     };
     const updatedRequests = [...verificationRequests, application];
     const updatedProfile = { ...profile, verificationStatus: "pending" };
-    saveVerificationRequests(updatedRequests);
-    localStorage.setItem("collegeProfile", JSON.stringify(updatedProfile));
-    setVerificationRequests(updatedRequests);
-    setProfile(updatedProfile);
-    setShowVerificationForm(false);
+    try {
+      await saveVerificationRequests(updatedRequests, { strict: true });
+      localStorage.setItem("collegeProfile", JSON.stringify(updatedProfile));
+      setVerificationRequests(updatedRequests);
+      setProfile(updatedProfile);
+      setShowVerificationForm(false);
+    } catch (error) {
+      setVerificationForm((current) => ({
+        ...current,
+        error: error.message || "Unable to submit verification. Please try again."
+      }));
+    }
   };
 
   const addVerificationDocuments = async (event) => {
@@ -551,20 +558,9 @@ function CollegeDashboard() {
   ];
 
   const collegeProfileCompletion = Math.round(
-    [
-      profile.name,
-      profile.email,
-      profile.location,
-      profile.phone,
-      profile.website,
-      profile.studentCount,
-      profile.facultyCount,
-      profile.programEnrollments?.length ? "added" : "",
-      profile.academicPrograms,
-      profile.placementServices
-    ]
-      .filter((value) => typeof value === "string" ? value.trim() : value != null && value !== 0)
-      .length / 10 * 100
+    [profile.name, profile.email, profile.location, profile.tier, profile.programEnrollments?.length ? "added" : ""]
+      .filter((value) => typeof value === "string" ? value.trim() : Boolean(value))
+      .length / 5 * 100
   );
 
   return (
@@ -600,7 +596,7 @@ function CollegeDashboard() {
 
         </header>
 
-        <section className="college-welcome-panel" aria-label="College portal shortcuts">
+        {!showingProfile && <section className="college-welcome-panel" aria-label="College portal shortcuts">
           <div>
             <p>YOUR PLACEMENT WORKSPACE</p>
             <h2>Build stronger campus connections.</h2>
@@ -610,7 +606,7 @@ function CollegeDashboard() {
             <Link to="/opportunities">Explore opportunities <span aria-hidden="true">→</span></Link>
             <Link to="/college/companies">Discover companies</Link>
           </div>
-        </section>
+        </section>}
 
         <section className="college-profile-section" id="college-profile">
           <div className="college-profile-heading">
@@ -675,7 +671,7 @@ function CollegeDashboard() {
                 <input
                   value={profileForm.geoLocation ?? ""}
                   onChange={(event) => setProfileForm({ ...profileForm, geoLocation: event.target.value })}
-                  placeholder="e.g. 16.3067° N, 80.4365° E"
+                  placeholder="e.g. 16.3067, 80.4365"
                 />
               </label>
               <div className="college-profile-wide-field">
@@ -938,6 +934,7 @@ function CollegeDashboard() {
                 {verificationStatusLabel}
               </span>
             </div>
+          {latestVerificationRequest?.reviewReason && <p className="verification-note">Admin review: {latestVerificationRequest.reviewReason}</p>}
             {verificationStatus === "approved" ? (
               <p>Your college has been verified as a genuine institution.</p>
             ) : verificationStatus === "pending" ? (
@@ -1023,6 +1020,7 @@ function CollegeDashboard() {
           </section>
         </section>
 
+        {!showingProfile && <>
         {/* Search */}
 
         <div className="dashboard-search">
@@ -1068,7 +1066,7 @@ function CollegeDashboard() {
             <div className="stat-symbol blue-symbol">⌖</div>
 
             <div>
-              <span>Nearby Companies</span>
+              <span>Listed Companies</span>
               <strong>{companies.length}</strong>
               <small>In the company directory</small>
             </div>
@@ -1158,7 +1156,7 @@ function CollegeDashboard() {
           <div className="section-top">
 
             <div>
-              <h2>Companies Around You</h2>
+              <h2>Company recommendations</h2>
 
               <p>
                 {hasCollegePrograms
@@ -1173,11 +1171,14 @@ function CollegeDashboard() {
 
           </div>
 
+          {companiesLoading && <p role="status">Loading company recommendations…</p>}
+          {companiesLoadError && <p className="applications-message error" role="alert">{companiesLoadError}</p>}
+
           <div className="company-grid">
 
             {filteredCompanies.map((company) => (
 
-              <div className="company-card" key={company.name}>
+              <div className="company-card" key={company.id || `${company.name}-${company.email || "company"}`}>
 
                 <div className="company-card-header">
 
@@ -1261,7 +1262,7 @@ function CollegeDashboard() {
 
           </div>
 
-          {filteredCompanies.length === 0 && (
+          {!companiesLoading && !companiesLoadError && filteredCompanies.length === 0 && (
             <div className="no-results">
               No companies found.
             </div>
@@ -1397,6 +1398,7 @@ function CollegeDashboard() {
                   )}
                   {request.message && <small>{request.message}</small>}
                   <DriveRequestTimeline adminStatus={request.adminStatus} companyStatus={request.status} />
+                  {request.reviewReason && <small className="drive-request-review-note">Admin review: {request.reviewReason}</small>}
                 </div>
                 <span className={`drive-request-status status-${request.adminStatus === "rejected" ? "rejected" : request.adminStatus === "pending" ? "pending" : request.status}`}>
                   {request.adminStatus === "pending"
@@ -1483,7 +1485,7 @@ function CollegeDashboard() {
               {myOrganizationReports.map((report) => (
                 <article className="company-report-history-item" key={report.id}>
                   <div><strong>{report.organizationName}</strong><span>{report.reason}</span></div>
-                  <span className={`drive-request-status status-${report.status}`}>{report.status}</span>
+                  <div><span className={`drive-request-status status-${report.status}`}>{report.status}</span>{report.reviewReason && <small className="drive-request-review-note">Admin review: {report.reviewReason}</small>}</div>
                 </article>
               ))}
             </div>
@@ -1540,6 +1542,7 @@ function CollegeDashboard() {
                     </span>
                   </div>
                   {report.details && <p className="college-report-details">{report.details}</p>}
+                  {report.reviewReason && <p className="college-report-details">Admin review: {report.reviewReason}</p>}
                   <small>
                     Submitted {report.reportedAt ? new Date(report.reportedAt).toLocaleString() : "date unavailable"}
                     {report.reviewedAt && ` · Reviewed ${new Date(report.reviewedAt).toLocaleString()}`}
@@ -1601,6 +1604,7 @@ function CollegeDashboard() {
 
         </section>
 
+        </>}
       </main>
 
     </div>

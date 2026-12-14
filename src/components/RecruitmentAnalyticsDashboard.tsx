@@ -175,8 +175,8 @@ function RecruitmentAnalyticsDashboard({ accountType }) {
           <p>PLACEMENT INTELLIGENCE</p>
           <h2>Recruitment analytics</h2>
           <span>{isCollege
-            ? "Monitor campus drive participation, placements, departments, and company engagement."
-            : "Measure campus drive participation, internship engagement, and placement outcomes."}</span>
+            ? "All-time college totals for accepted drives and internships. Market demand below shows active listings; emerging skills compare recent 90-day periods."
+            : "All-time company totals for accepted drives and internships. Market demand below shows active listings; emerging skills compare recent 90-day periods."}</span>
         </div>
       </div>
       {error && <p className="recruitment-analytics-error" role="alert">{error}</p>}
@@ -208,7 +208,7 @@ function RecruitmentAnalyticsDashboard({ accountType }) {
           </div>
           <div className="recruitment-analytics-grid">
             <article>
-              <h3>Department-wise participation</h3>
+              <h3>Program-wise internships</h3>
               {analytics.departments.length === 0 ? (
                 <p className="recruitment-analytics-empty">No department data reported yet.</p>
               ) : (

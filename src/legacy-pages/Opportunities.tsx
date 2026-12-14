@@ -9,7 +9,7 @@ import {
   isInternshipOpportunity,
   OPPORTUNITY_TYPES
 } from "../Data/opportunities.js";
-import { hydrateOpportunityReports, saveOpportunityReports } from "../Data/opportunityReports.js";
+import { saveOpportunityReports } from "../Data/opportunityReports.js";
 import { getCollegeProgramNames, matchOpportunityToCollege } from "../Data/recommendations.js";
 import { useHydrationReady } from "../hooks/useHydrationReady.js";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout";
@@ -69,6 +69,7 @@ function Opportunities() {
   const savedOnly = !returnToCompanyDashboard && searchParams.get("saved") === "true";
   const [search, setSearch] = useState("");
   const [location, setLocation] = useState("All Locations");
+  const [workMode, setWorkMode] = useState("All Work Modes");
   const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [availability, setAvailability] = useState("Active");
   const [sort, setSort] = useState("Newest");
@@ -76,16 +77,33 @@ function Opportunities() {
   const [reportFeedback, setReportFeedback] = useState({});
   const [reports, setReports] = useState([]);
   const [savedOpportunityIds, setSavedOpportunityIds] = useState([]);
+  const [accountType, setAccountType] = useState("");
+  const [studentPassports, setStudentPassports] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [selectedPassportId, setSelectedPassportId] = useState("");
+  const [applicationBusyId, setApplicationBusyId] = useState(null);
+  const [applicationFeedback, setApplicationFeedback] = useState({});
   const recommendationsReady = useHydrationReady();
   const collegeReporter = loadReporterProfile();
   useEffect(() => {
-    Promise.all([hydrateOpportunities(), hydrateOpportunityReports()])
-      .then(([nextOpportunities, nextReports]) => {
-        setOpportunities(nextOpportunities);
-        setReports(nextReports);
-      })
-      .catch((error) => console.error("Unable to hydrate opportunities data.", error));
+    try {
+      const token = sessionStorage.getItem("campusxcompany.token");
+      const payload = token ? JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) : null;
+      setAccountType(payload?.accountType || "");
+    } catch {
+      setAccountType("");
+    }
   }, []);
+  useEffect(() => {
+    hydrateOpportunities()
+      .then(setOpportunities)
+      .catch((error) => console.error("Unable to hydrate opportunities data.", error));
+    if (accountType === "college") {
+      api.getOrganizationReviewData()
+        .then((reviewData) => setReports(reviewData.opportunityReports))
+        .catch((error) => console.error("Unable to load your report history.", error));
+    }
+  }, [accountType]);
   useEffect(() => {
     if (!collegeReporter.email) return;
     api.getSavedOpportunities(collegeReporter.email)
@@ -95,6 +113,34 @@ function Opportunities() {
       })
       .catch((error) => console.error("Unable to load saved opportunities.", error));
   }, [collegeReporter.email]);
+  useEffect(() => {
+    if (accountType !== "college") return;
+    Promise.all([api.getStudentPassports(), api.getApplications()])
+      .then(([passports, nextApplications]) => {
+        setStudentPassports(passports);
+        setApplications(nextApplications);
+        if (passports.length) setSelectedPassportId(String(passports[0].id));
+      })
+      .catch((error) => console.error("Unable to load application details.", error));
+  }, [accountType]);
+
+  const submitStudentApplication = async (opportunity) => {
+    if (!selectedPassportId) return;
+    setApplicationBusyId(opportunity.id);
+    setApplicationFeedback((current) => ({ ...current, [opportunity.id]: "" }));
+    try {
+      const application = await api.submitApplication({
+        opportunityId: String(opportunity.id),
+        studentPassportId: Number(selectedPassportId)
+      });
+      setApplications((current) => [application, ...current]);
+      setApplicationFeedback((current) => ({ ...current, [opportunity.id]: `Application submitted for ${application.studentName || "this student"}.` }));
+    } catch (error) {
+      setApplicationFeedback((current) => ({ ...current, [opportunity.id]: error.message }));
+    } finally {
+      setApplicationBusyId(null);
+    }
+  };
   const isReportFromCurrentCollege = (report) => {
     if (collegeReporter.email && report.reporterEmail) {
       return report.reporterEmail.toLowerCase() === collegeReporter.email;
@@ -188,9 +234,11 @@ function Opportunities() {
     ])
   );
   const locations = [...new Set(opportunities.map((item) => item.location).filter(Boolean))].sort();
+  const workModes = [...new Set(opportunities.map((item) => item.mode).filter(Boolean))].sort();
   const filteredOpportunities = opportunities.filter((item) => {
     const matchesType = type === "All" || item.type === type;
     const matchesLocation = location === "All Locations" || item.location === location;
+    const matchesWorkMode = workMode === "All Work Modes" || item.mode === workMode;
     const query = search.trim().toLowerCase();
     const matchesSearch =
       !query ||
@@ -201,7 +249,7 @@ function Opportunities() {
     const matchesAvailability =
       availability === "Expiring soon" ? isExpiringSoon(item) : !isOpportunityExpired(item, today);
 
-    return matchesType && matchesLocation && matchesSearch && matchesVerification && matchesSaved && matchesAvailability;
+    return matchesType && matchesLocation && matchesWorkMode && matchesSearch && matchesVerification && matchesSaved && matchesAvailability;
   }).sort((first, second) => {
     if (sort === "Best match") {
       const scoreDifference =
@@ -348,6 +396,10 @@ function Opportunities() {
             <option key={itemLocation}>{itemLocation}</option>
           ))}
         </select>
+        <select value={workMode} onChange={(event) => setWorkMode(event.target.value)} aria-label="Filter by work mode">
+          <option>All Work Modes</option>
+          {workModes.map((mode) => <option key={mode}>{mode}</option>)}
+        </select>
         <select value={availability} onChange={(event) => setAvailability(event.target.value)} aria-label="Filter by deadline">
           <option>Active</option>
           <option>Expiring soon</option>
@@ -447,6 +499,41 @@ function Opportunities() {
                 </div>
               )}
               {!item.verified && <p className="opportunity-review-status">Under review</p>}
+              {!returnToCompanyDashboard && accountType === "college" && (
+                <div className="opportunity-apply-actions">
+                  {studentPassports.length ? (
+                    <>
+                      <label htmlFor={`apply-student-${item.id}`}>Apply for student</label>
+                      <div className="opportunity-apply-controls">
+                        <select
+                          id={`apply-student-${item.id}`}
+                          value={selectedPassportId}
+                          onChange={(event) => setSelectedPassportId(event.target.value)}
+                        >
+                          {studentPassports.map((passport) => <option key={passport.id} value={passport.id}>{passport.studentName} · {passport.programName}</option>)}
+                        </select>
+                        {applications.some((application) =>
+                          String(application.opportunityId) === String(item.id) &&
+                          String(application.studentPassportId) === selectedPassportId
+                        ) ? (
+                          <span className="application-status status-submitted">Applied</span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!item.verified || !isOpportunityActive(item, today) || applicationBusyId === item.id}
+                            onClick={() => submitStudentApplication(item)}
+                          >
+                            {applicationBusyId === item.id ? "Submitting…" : "Submit application"}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p>Add a student passport before applying. <Link to="/college#student-passports">Manage passports</Link></p>
+                  )}
+                  {applicationFeedback[item.id] && <p className="opportunity-apply-feedback" role="status">{applicationFeedback[item.id]}</p>}
+                </div>
+              )}
               <div className="opportunity-report-actions">
                 {reportFeedback[item.id] ? (
                   <p className="opportunity-report-feedback" role="status">
