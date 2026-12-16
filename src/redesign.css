@@ -2857,12 +2857,65 @@ textarea:focus {
   cursor: pointer;
 }
 
+.account-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.account-settings-back {
+  color: var(--green);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.account-settings-card {
+  margin-bottom: 18px;
+}
+
+.account-settings-card h2 {
+  margin: 0 0 8px;
+}
+
+.account-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.account-settings-shell form label {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.account-settings-shell form label input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.account-settings-secondary {
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
 .account-settings-shell > section {
   padding: clamp(24px, 5vw, 42px);
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow-soft);
+}
+
+.account-settings-shell > section + section {
+  padding-top: clamp(22px, 4vw, 34px);
 }
 
 .account-settings-shell form {
@@ -2896,6 +2949,23 @@ textarea:focus {
   border-radius: 6px;
   background: var(--green-soft);
   color: #08715f;
+}
+
+@media (max-width: 620px) {
+  .account-settings-shell > header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .account-settings-actions,
+  .account-settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .account-settings-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
 }
 
 :root {
@@ -5153,6 +5223,9 @@ body {
 }
 
 .student-talent-heading > button,
+.student-roster-heading-actions > button,
+.student-roster-heading-actions > a,
+.student-roster-import,
 .student-passport-form > button,
 .student-passport-actions button,
 .student-certificates > button,
@@ -5168,6 +5241,43 @@ body {
   font: inherit;
   font-size: 10px;
   font-weight: 700;
+}
+
+.student-roster-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.student-roster-import-note {
+  margin: 8px 0;
+  color: #64758a;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.student-roster-heading-actions > a,
+.student-roster-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid #cbd9e3;
+  border-radius: 8px;
+  background: #fff;
+  color: #28645f;
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.student-roster-import input {
+  max-width: 180px;
+  font: inherit;
+  font-size: 9px;
 }
 
 .student-passport-form,
@@ -5198,6 +5308,7 @@ body {
 }
 
 .student-passport-form input:not([type="checkbox"]),
+.student-passport-form select,
 .student-passport-form textarea,
 .student-certificate-form input {
   width: 100%;
@@ -5234,6 +5345,25 @@ body {
 .student-certificate-list {
   display: grid;
   gap: 10px;
+}
+
+.student-roster-controls {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 230px;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.student-roster-controls input,
+.student-roster-controls select {
+  min-height: 36px;
+  padding: 8px;
+  border: 1px solid #d5dfd9;
+  border-radius: 6px;
+  background: #fff;
+  color: #20354d;
+  font: inherit;
+  font-size: 11px;
 }
 
 .student-passport-card,
@@ -5287,6 +5417,119 @@ body {
 .student-passport-card > p {
   margin: 0;
   line-height: 1.5;
+}
+
+.student-roster-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  font-size: 10px;
+}
+
+.student-roster-details > div {
+  display: grid;
+  gap: 3px;
+}
+
+.student-roster-details dt {
+  color: #64758a;
+}
+
+.student-roster-details dd {
+  margin: 0;
+  color: #20354d;
+  font-weight: 700;
+}
+
+.student-roster-details a,
+.application-details a {
+  color: #147d72;
+  font-weight: 700;
+}
+
+.placement-summary {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid #e1e8ed;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.placement-summary-heading h3,
+.placement-program-breakdown h4 {
+  margin: 0;
+  color: #20354d;
+}
+
+.placement-summary-heading p {
+  margin: 4px 0 0;
+  color: #64758a;
+  font-size: 11px;
+}
+
+.placement-summary-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.placement-summary-kpis article {
+  display: grid;
+  gap: 6px;
+  padding: 11px;
+  border-radius: 8px;
+  background: #f5f8fa;
+}
+
+.placement-summary-kpis span {
+  color: #64758a;
+  font-size: 10px;
+}
+
+.placement-summary-kpis strong {
+  color: #20354d;
+  font-size: 20px;
+}
+
+.placement-program-breakdown {
+  display: grid;
+  gap: 9px;
+}
+
+.placement-program-breakdown h4 {
+  font-size: 12px;
+}
+
+.placement-program-table-wrap {
+  overflow-x: auto;
+}
+
+.placement-program-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #40546a;
+  font-size: 10px;
+  text-align: left;
+}
+
+.placement-program-table-wrap th,
+.placement-program-table-wrap td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e5ebf0;
+  white-space: nowrap;
+}
+
+.placement-program-table-wrap thead th {
+  color: #64758a;
+  font-weight: 700;
+}
+
+.placement-program-table-wrap tbody th {
+  color: #20354d;
+  font-weight: 700;
 }
 
 .student-skill-group,
@@ -5631,7 +5874,8 @@ body {
   }
 
   .student-passport-form,
-  .student-certificate-form {
+  .student-certificate-form,
+  .student-roster-controls {
     grid-template-columns: 1fr;
   }
 
@@ -7620,6 +7864,68 @@ body {
   font-weight: 700;
 }
 
+.applications-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 170px minmax(180px, 260px);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.applications-filters input,
+.applications-filters select {
+  min-height: 42px;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #fff;
+  padding: 9px 12px;
+  color: #172033;
+}
+
+.application-status-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(90px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.application-status-summary article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #f2f4f7;
+  color: #344054;
+  font-size: 12px;
+}
+
+.application-status-summary strong {
+  font-size: 17px;
+}
+
+.application-status-summary .application-summary-accepted,
+.application-status-summary .application-summary-shortlisted {
+  background: #e7f7ed;
+  color: #187343;
+}
+
+.application-status-summary .application-summary-reviewing {
+  background: #fff5db;
+  color: #8c5a00;
+}
+
+.application-status-summary .application-summary-rejected {
+  background: #fff0f0;
+  color: #b42318;
+}
+
+.applications-filter-count {
+  margin: -6px 0 14px;
+  color: #667085;
+  font-size: 12px;
+}
+
 .applications-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
@@ -7727,5 +8033,7 @@ body {
 @media (max-width: 600px) {
   .applications-portal { width: min(100% - 24px, 1120px); margin: 24px auto; }
   .applications-portal-heading { align-items: flex-start; flex-direction: column; }
+  .applications-filters,
+  .application-status-summary { grid-template-columns: 1fr; }
   .application-card { padding: 16px; }
 }

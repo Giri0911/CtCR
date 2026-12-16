@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "../next-router-compat";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 function NotificationCenter({ notifications, label = "Notifications", scope = "default" }) {
   const [open, setOpen] = useState(false);

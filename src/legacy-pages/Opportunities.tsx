@@ -14,7 +14,7 @@ import { getCollegeProgramNames, matchOpportunityToCollege } from "../Data/recom
 import { useHydrationReady } from "../hooks/useHydrationReady.js";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout";
 import NotificationCenter from "../components/NotificationCenter";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 const SAVED_OPPORTUNITIES_KEY = "savedOpportunities";
 

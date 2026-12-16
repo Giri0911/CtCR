@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Link, useNavigate } from "../next-router-compat";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 function Register() {
   const [role, setRole] = useState("college");

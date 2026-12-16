@@ -82,7 +82,7 @@ export const defaultOpportunities = [
 ];
 
 const STORAGE_KEY = "opportunities";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 export const OPPORTUNITY_TYPES = ["Job", "Internship", "Part-Time", "Freelance"];
 

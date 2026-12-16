@@ -26,6 +26,13 @@ configured SQL Server is reachable. The frontend defaults to the local API;
 set `NEXT_PUBLIC_API_URL` to the reachable API base URL when hosting the
 frontend elsewhere.
 
+College staff can import up to 100 student records at once from the student
+roster using its downloadable CSV template. The import validates the complete
+file before saving and rolls back the batch if a database insert fails. Student
+IDs and placement statuses remain college-private. Names, CGPA, and resume
+links are shared with a hiring company only when the college submits a student
+application; public skill passports stay anonymous.
+
 Configure administrator access in `server/.env` with `ADMIN_EMAIL` and
 `ADMIN_PASSWORD_HASH`. Generate a bcrypt hash locally with:
 

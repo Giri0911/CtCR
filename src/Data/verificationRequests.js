@@ -1,5 +1,5 @@
 const STORAGE_KEY = "verificationRequests";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 export const MAX_VERIFICATION_DOCUMENTS = 3;
 export const MAX_VERIFICATION_DOCUMENT_SIZE = 300 * 1024;

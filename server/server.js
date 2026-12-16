@@ -193,26 +193,63 @@ function readStudentProjects(value) {
 }
 
 const ANONYMOUS_STUDENT_LABEL = "Student profile";
+const studentPlacementStatuses = new Set([
+  "not_placed",
+  "in_process",
+  "placed",
+  "higher_studies",
+  "not_seeking"
+]);
 
 function readStudentPassportInput(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "Student passport details are invalid." };
   }
   const programName = readOptionalProfileText(input.programName, "Program name", 150);
+  const studentName = readOptionalProfileText(input.studentName, "Student name", 150);
+  const studentNumber = readOptionalProfileText(input.studentNumber, "Student ID", 100);
+  const resumeUrl = readOptionalProfileText(input.resumeUrl, "Resume link", 1000);
   const bio = readOptionalProfileText(input.bio, "Bio", 1000);
   const technicalSkills = readProfileStringList(input.technicalSkills ?? [], "Technical skills");
   const softSkills = readProfileStringList(input.softSkills ?? [], "Transferable skills");
   const projects = readStudentProjects(input.projects ?? []);
   const graduationYear = Number(input.graduationYear);
-  const invalidField = [programName, bio, technicalSkills, softSkills, projects]
+  if (input.cgpa != null && input.cgpa !== "" &&
+      typeof input.cgpa !== "number" && typeof input.cgpa !== "string") {
+    return { error: "CGPA must be a number." };
+  }
+  const cgpa = input.cgpa == null || input.cgpa === "" ? null : Number(input.cgpa);
+  const placementStatus = input.placementStatus ?? "not_placed";
+  const invalidField = [studentName, studentNumber, programName, resumeUrl, bio, technicalSkills, softSkills, projects]
     .find((field) => field.error);
 
   if (invalidField) return { error: invalidField.error };
+  if (!studentName.value) {
+    return { error: "Student name is required." };
+  }
   if (!programName.value) {
     return { error: "Program is required." };
   }
   if (!Number.isSafeInteger(graduationYear) || graduationYear < 2000 || graduationYear > 2100) {
     return { error: "Graduation year must be between 2000 and 2100." };
+  }
+  if (cgpa !== null && (
+    !Number.isFinite(cgpa) ||
+    cgpa < 0 ||
+    cgpa > 10 ||
+    Math.abs(cgpa * 100 - Math.round(cgpa * 100)) > 1e-8
+  )) {
+    return { error: "CGPA must be between 0 and 10 with up to two decimal places." };
+  }
+  if (resumeUrl.value) {
+    try {
+      if (new URL(resumeUrl.value).protocol !== "https:") throw new Error("invalid protocol");
+    } catch {
+      return { error: "Resume links must use HTTPS." };
+    }
+  }
+  if (typeof placementStatus !== "string" || !studentPlacementStatuses.has(placementStatus)) {
+    return { error: "Choose a valid placement status." };
   }
   if (input.isPublic != null && typeof input.isPublic !== "boolean") {
     return { error: "Passport visibility must be selected." };
@@ -220,9 +257,13 @@ function readStudentPassportInput(input = {}) {
 
   return {
     value: {
-      studentName: ANONYMOUS_STUDENT_LABEL,
+      studentName: studentName.value,
+      studentNumber: studentNumber.value,
       programName: programName.value,
       graduationYear,
+      cgpa,
+      resumeUrl: resumeUrl.value,
+      placementStatus,
       bio: bio.value,
       technicalSkills: technicalSkills.value,
       softSkills: softSkills.value,
@@ -232,11 +273,13 @@ function readStudentPassportInput(input = {}) {
   };
 }
 
-function fromStudentPassportRow(row) {
-  return {
+function fromStudentPassportRow(row, includeManagementDetails = true) {
+  const passport = {
     id: row.StudentPassportId,
     collegeName: row.CollegeName,
-    studentName: ANONYMOUS_STUDENT_LABEL,
+    studentName: includeManagementDetails
+      ? row.StudentName || ANONYMOUS_STUDENT_LABEL
+      : ANONYMOUS_STUDENT_LABEL,
     programName: row.ProgramName,
     graduationYear: row.GraduationYear,
     bio: row.Bio || "",
@@ -248,6 +291,52 @@ function fromStudentPassportRow(row) {
     createdAt: row.CreatedAt,
     updatedAt: row.UpdatedAt
   };
+  if (includeManagementDetails) {
+    passport.studentNumber = row.StudentNumber || "";
+    passport.cgpa = row.CGPA == null ? "" : Number(row.CGPA);
+    passport.resumeUrl = row.ResumeUrl || "";
+    passport.placementStatus = row.PlacementStatus || "not_placed";
+  }
+  return passport;
+}
+
+async function insertStudentPassportBatch(request, collegeEmail, collegeName, students) {
+  const values = students.map((student, index) => {
+    const prefix = `student${index}`;
+    request
+      .input(`${prefix}_email`, sql.NVarChar(320), collegeEmail)
+      .input(`${prefix}_college`, sql.NVarChar(200), collegeName)
+      .input(`${prefix}_name`, sql.NVarChar(150), student.studentName)
+      .input(`${prefix}_number`, sql.NVarChar(100), student.studentNumber)
+      .input(`${prefix}_program`, sql.NVarChar(150), student.programName)
+      .input(`${prefix}_graduationYear`, sql.SmallInt, student.graduationYear)
+      .input(`${prefix}_cgpa`, sql.Decimal(4, 2), student.cgpa)
+      .input(`${prefix}_resumeUrl`, sql.NVarChar(1000), student.resumeUrl)
+      .input(`${prefix}_placementStatus`, sql.NVarChar(30), student.placementStatus)
+      .input(`${prefix}_bio`, sql.NVarChar(1000), student.bio)
+      .input(`${prefix}_technicalSkills`, sql.NVarChar(sql.MAX), JSON.stringify(student.technicalSkills))
+      .input(`${prefix}_softSkills`, sql.NVarChar(sql.MAX), JSON.stringify(student.softSkills))
+      .input(`${prefix}_projects`, sql.NVarChar(sql.MAX), JSON.stringify(student.projects))
+      .input(`${prefix}_isPublic`, sql.Bit, student.isPublic)
+      .input(`${prefix}_publicCode`, sql.NVarChar(36), crypto.randomUUID());
+    return `(@${prefix}_email, @${prefix}_college, @${prefix}_name, @${prefix}_number,
+      @${prefix}_program, @${prefix}_graduationYear, @${prefix}_cgpa, @${prefix}_resumeUrl,
+      @${prefix}_placementStatus, @${prefix}_bio, @${prefix}_technicalSkills,
+      @${prefix}_softSkills, @${prefix}_projects, @${prefix}_isPublic, @${prefix}_publicCode)`;
+  });
+
+  return request.query(`
+    INSERT INTO dbo.StudentPassports
+      (CollegeEmail, CollegeName, StudentName, StudentNumber, ProgramName, GraduationYear,
+       CGPA, ResumeUrl, PlacementStatus, Bio, TechnicalSkillsJson, SoftSkillsJson,
+       ProjectsJson, IsPublic, PublicCode)
+    OUTPUT INSERTED.StudentPassportId, INSERTED.CollegeName, INSERTED.StudentName,
+      INSERTED.StudentNumber, INSERTED.ProgramName, INSERTED.GraduationYear,
+      INSERTED.CGPA, INSERTED.ResumeUrl, INSERTED.PlacementStatus, INSERTED.Bio,
+      INSERTED.TechnicalSkillsJson, INSERTED.SoftSkillsJson, INSERTED.ProjectsJson,
+      INSERTED.IsPublic, INSERTED.PublicCode, INSERTED.CreatedAt, INSERTED.UpdatedAt
+    VALUES ${values.join(",")}
+  `);
 }
 
 const studentAssessmentTypes = {
@@ -2435,7 +2524,8 @@ app.get("/api/student-passports", requireAuth, async (req, res) => {
       .input("email", sql.NVarChar(320), req.account.email)
       .input("accountType", sql.NVarChar(20), req.account.accountType)
       .query(`
-        SELECT StudentPassportId, CollegeName, StudentName, ProgramName, GraduationYear,
+        SELECT StudentPassportId, CollegeName, StudentName, StudentNumber, ProgramName, GraduationYear,
+          CGPA, ResumeUrl, PlacementStatus,
           Bio, TechnicalSkillsJson, SoftSkillsJson, ProjectsJson, IsPublic, PublicCode,
           CreatedAt, UpdatedAt
         FROM dbo.StudentPassports
@@ -2443,7 +2533,9 @@ app.get("/api/student-passports", requireAuth, async (req, res) => {
           OR (@accountType = N'company' AND IsPublic = 1)
         ORDER BY UpdatedAt DESC, StudentName
       `);
-    res.json(result.recordset.map(fromStudentPassportRow));
+    res.json(result.recordset.map((row) =>
+      fromStudentPassportRow(row, req.account.accountType === "college")
+    ));
   } catch (error) {
     sendServerError(res, error, "Unable to load student passports.");
   }
@@ -2466,7 +2558,8 @@ app.get("/api/applications", requireAuth, async (req, res) => {
         a.CollegeEmail AS collegeEmail, a.CompanyName AS companyName,
         a.Status AS status, a.AppliedAt AS appliedAt, a.UpdatedAt AS updatedAt,
         p.StudentName AS studentName, p.ProgramName AS programName,
-        p.GraduationYear AS graduationYear, p.TechnicalSkillsJson AS technicalSkillsJson,
+        p.GraduationYear AS graduationYear, p.CGPA AS cgpa, p.ResumeUrl AS resumeUrl,
+        p.TechnicalSkillsJson AS technicalSkillsJson,
         o.Title AS opportunityTitle, o.OpportunityType AS opportunityType
       FROM dbo.OpportunityApplications a
       INNER JOIN dbo.StudentPassports p ON p.StudentPassportId = a.StudentPassportId
@@ -2484,9 +2577,11 @@ app.get("/api/applications", requireAuth, async (req, res) => {
       status: row.status,
       appliedAt: row.appliedAt,
       updatedAt: row.updatedAt,
-      studentName: ANONYMOUS_STUDENT_LABEL,
+      studentName: row.studentName,
       programName: row.programName,
       graduationYear: row.graduationYear,
+      cgpa: row.cgpa == null ? null : Number(row.cgpa),
+      resumeUrl: row.resumeUrl || "",
       technicalSkills: JSON.parse(row.technicalSkillsJson || "[]"),
       opportunityTitle: row.opportunityTitle || "Opportunity no longer available",
       opportunityType: row.opportunityType || ""
@@ -2513,7 +2608,7 @@ app.post("/api/applications", requireAuth, async (req, res) => {
       .input("id", sql.Int, studentPassportId)
       .input("email", sql.NVarChar(320), req.account.email)
       .query(`
-        SELECT StudentPassportId, CollegeEmail, CollegeName, StudentName
+        SELECT StudentPassportId, CollegeEmail, CollegeName, StudentName, CGPA, ResumeUrl
         FROM dbo.StudentPassports
         WHERE StudentPassportId = @id AND LOWER(CollegeEmail) = LOWER(@email)
       `);
@@ -2557,7 +2652,9 @@ app.post("/api/applications", requireAuth, async (req, res) => {
       `);
     res.status(201).json({
       ...created.recordset[0],
-      studentName: ANONYMOUS_STUDENT_LABEL,
+      studentName: passport.StudentName || ANONYMOUS_STUDENT_LABEL,
+      cgpa: passport.CGPA == null ? null : Number(passport.CGPA),
+      resumeUrl: passport.ResumeUrl || "",
       opportunityTitle: opportunity.Title
     });
   } catch (error) {
@@ -2614,33 +2711,70 @@ app.post("/api/student-passports", requireAuth, async (req, res) => {
       return res.status(403).json({ error: "A college profile is required to manage student passports." });
     }
 
-    const student = parsed.value;
-    const result = await pool.request()
-      .input("email", sql.NVarChar(320), req.account.email)
-      .input("college", sql.NVarChar(200), college.recordset[0].CollegeName)
-      .input("name", sql.NVarChar(150), student.studentName)
-      .input("program", sql.NVarChar(150), student.programName)
-      .input("graduationYear", sql.SmallInt, student.graduationYear)
-      .input("bio", sql.NVarChar(1000), student.bio)
-      .input("technicalSkills", sql.NVarChar(sql.MAX), JSON.stringify(student.technicalSkills))
-      .input("softSkills", sql.NVarChar(sql.MAX), JSON.stringify(student.softSkills))
-      .input("projects", sql.NVarChar(sql.MAX), JSON.stringify(student.projects))
-      .input("isPublic", sql.Bit, student.isPublic)
-      .input("publicCode", sql.NVarChar(36), crypto.randomUUID())
-      .query(`
-        INSERT INTO dbo.StudentPassports
-          (CollegeEmail, CollegeName, StudentName, ProgramName, GraduationYear, Bio,
-           TechnicalSkillsJson, SoftSkillsJson, ProjectsJson, IsPublic, PublicCode)
-        OUTPUT INSERTED.StudentPassportId, INSERTED.CollegeName, INSERTED.StudentName,
-          INSERTED.ProgramName, INSERTED.GraduationYear, INSERTED.Bio,
-          INSERTED.TechnicalSkillsJson, INSERTED.SoftSkillsJson, INSERTED.ProjectsJson,
-          INSERTED.IsPublic, INSERTED.PublicCode, INSERTED.CreatedAt, INSERTED.UpdatedAt
-        VALUES (@email, @college, @name, @program, @graduationYear, @bio,
-          @technicalSkills, @softSkills, @projects, @isPublic, @publicCode)
-      `);
+    const result = await insertStudentPassportBatch(
+      pool.request(),
+      req.account.email,
+      college.recordset[0].CollegeName,
+      [parsed.value]
+    );
     res.status(201).json(fromStudentPassportRow(result.recordset[0]));
   } catch (error) {
     sendServerError(res, error, "Unable to create the student passport.");
+  }
+});
+
+app.post("/api/student-passports/import", requireAuth, async (req, res) => {
+  if (req.account.accountType !== "college") {
+    return res.status(403).json({ error: "Only colleges can import student passports." });
+  }
+  const incomingStudents = req.body?.students;
+  if (!Array.isArray(incomingStudents) || incomingStudents.length < 1 || incomingStudents.length > 100) {
+    return res.status(400).json({ error: "Import between 1 and 100 student records at a time." });
+  }
+
+  const students = [];
+  const rowErrors = [];
+  incomingStudents.forEach((input, index) => {
+    const parsed = readStudentPassportInput(input);
+    if (parsed.error) rowErrors.push(`Row ${index + 2}: ${parsed.error}`);
+    else students.push(parsed.value);
+  });
+  if (rowErrors.length) {
+    return res.status(400).json({
+      error: `No students were imported. Fix these CSV rows: ${rowErrors.join(" ")}`
+    });
+  }
+
+  let transaction;
+  let transactionStarted = false;
+  try {
+    const pool = await getPool();
+    const college = await pool.request()
+      .input("email", sql.NVarChar(320), req.account.email)
+      .query("SELECT TOP (1) CollegeName FROM dbo.Colleges WHERE LOWER(Email) = LOWER(@email)");
+    if (!college.recordset[0]) {
+      return res.status(403).json({ error: "A college profile is required to manage student passports." });
+    }
+
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+    transactionStarted = true;
+    const createdStudents = [];
+    for (let offset = 0; offset < students.length; offset += 100) {
+      const batch = await insertStudentPassportBatch(
+        new sql.Request(transaction),
+        req.account.email,
+        college.recordset[0].CollegeName,
+        students.slice(offset, offset + 100)
+      );
+      createdStudents.push(...batch.recordset.map((row) => fromStudentPassportRow(row)));
+    }
+    await transaction.commit();
+    transactionStarted = false;
+    res.status(201).json({ imported: createdStudents.length, students: createdStudents });
+  } catch (error) {
+    if (transactionStarted) await transaction.rollback().catch(() => {});
+    sendServerError(res, error, "Unable to import the student roster. No students were imported.");
   }
 });
 
@@ -2659,8 +2793,12 @@ app.put("/api/student-passports/:id", requireAuth, async (req, res) => {
       .input("id", sql.Int, id)
       .input("email", sql.NVarChar(320), req.account.email)
       .input("name", sql.NVarChar(150), student.studentName)
+      .input("studentNumber", sql.NVarChar(100), student.studentNumber)
       .input("program", sql.NVarChar(150), student.programName)
       .input("graduationYear", sql.SmallInt, student.graduationYear)
+      .input("cgpa", sql.Decimal(4, 2), student.cgpa)
+      .input("resumeUrl", sql.NVarChar(1000), student.resumeUrl)
+      .input("placementStatus", sql.NVarChar(30), student.placementStatus)
       .input("bio", sql.NVarChar(1000), student.bio)
       .input("technicalSkills", sql.NVarChar(sql.MAX), JSON.stringify(student.technicalSkills))
       .input("softSkills", sql.NVarChar(sql.MAX), JSON.stringify(student.softSkills))
@@ -2668,11 +2806,14 @@ app.put("/api/student-passports/:id", requireAuth, async (req, res) => {
       .input("isPublic", sql.Bit, student.isPublic)
       .query(`
         UPDATE dbo.StudentPassports
-        SET StudentName = @name, ProgramName = @program, GraduationYear = @graduationYear,
+        SET StudentName = @name, StudentNumber = @studentNumber, ProgramName = @program,
+          GraduationYear = @graduationYear, CGPA = @cgpa, ResumeUrl = @resumeUrl,
+          PlacementStatus = @placementStatus,
           Bio = @bio, TechnicalSkillsJson = @technicalSkills, SoftSkillsJson = @softSkills,
           ProjectsJson = @projects, IsPublic = @isPublic, UpdatedAt = SYSUTCDATETIME()
         OUTPUT INSERTED.StudentPassportId, INSERTED.CollegeName, INSERTED.StudentName,
-          INSERTED.ProgramName, INSERTED.GraduationYear, INSERTED.Bio,
+          INSERTED.StudentNumber, INSERTED.ProgramName, INSERTED.GraduationYear,
+          INSERTED.CGPA, INSERTED.ResumeUrl, INSERTED.PlacementStatus, INSERTED.Bio,
           INSERTED.TechnicalSkillsJson, INSERTED.SoftSkillsJson, INSERTED.ProjectsJson,
           INSERTED.IsPublic, INSERTED.PublicCode, INSERTED.CreatedAt, INSERTED.UpdatedAt
         WHERE StudentPassportId = @id AND LOWER(CollegeEmail) = LOWER(@email)
@@ -2850,7 +2991,7 @@ app.get("/api/student-passports/public/:code", async (req, res) => {
         WHERE PublicCode = @code AND IsPublic = 1
       `);
     if (!passport.recordset[0]) return res.status(404).json({ error: "Public student passport not found." });
-    const student = fromStudentPassportRow(passport.recordset[0]);
+    const student = fromStudentPassportRow(passport.recordset[0], false);
     const certificates = await pool.request()
       .input("passportId", sql.Int, student.id)
       .query(`
@@ -2862,6 +3003,7 @@ app.get("/api/student-passports/public/:code", async (req, res) => {
       `);
     res.json({
       ...student,
+      studentName: ANONYMOUS_STUDENT_LABEL,
       certificates: certificates.recordset.map((certificate) => ({
         ...certificate,
         issueDate: toDateInputValue(certificate.issueDate)

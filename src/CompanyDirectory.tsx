@@ -9,7 +9,7 @@ import {
 } from "./Data/opportunities.js";
 import { loadDriveRequests, saveDriveRequests } from "./Data/driveRequests.js";
 import { saveOrganizationReports } from "./Data/organizationReports.js";
-import { api } from "./api/client.js";
+import { api } from "./api/client";
 import CollegePortalLayout from "./components/CollegePortalLayout";
 
 const today = new Date();

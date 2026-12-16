@@ -30,7 +30,7 @@ import DigitalMouPortal from "../components/DigitalMouPortal";
 import RecruitmentAnalyticsDashboard from "../components/RecruitmentAnalyticsDashboard";
 import { CollegePortalSidebar } from "../components/CollegePortalLayout";
 import OrganizationLocationMap from "../components/OrganizationLocationMap";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 const emptyCollegeProfile = {
   name: "",
@@ -117,7 +117,11 @@ function CollegeDashboard() {
   const recommendationsReady = useHydrationReady();
 
   useEffect(() => {
-    const initialProfile = initialProfileRef.current;
+    const sessionEmail = sessionStorage.getItem("campusxcompany.email") || "";
+    const initialProfile = {
+      ...initialProfileRef.current,
+      email: sessionEmail || initialProfileRef.current.email
+    };
     if (!initialProfile.email) return;
     api.getProfile("college", initialProfile.email)
       .then((remoteProfile) => {

@@ -1,7 +1,7 @@
  "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 import {
   hydrateOpportunities,
   isOpportunityExpired,

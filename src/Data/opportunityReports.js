@@ -1,5 +1,5 @@
 const STORAGE_KEY = "opportunityReports";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 export function loadOpportunityReports() {
   try {

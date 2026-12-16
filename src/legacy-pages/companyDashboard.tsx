@@ -27,7 +27,7 @@ import DigitalMouPortal from "../components/DigitalMouPortal";
 import RecruitmentAnalyticsDashboard from "../components/RecruitmentAnalyticsDashboard";
 import OpportunityEditor from "../components/OpportunityEditor";
 import OrganizationLocationMap from "../components/OrganizationLocationMap";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 const companyName = "TechNova Technologies";
 const companyHiringDepartments = [
@@ -213,7 +213,11 @@ function CompanyDashboard() {
   const [internships, setInternships] = useState(() => getCompanyItems("Internship", companyProfile.name));
   const initialCompanyProfileRef = useRef(companyProfile);
   useEffect(() => {
-    const initialCompanyProfile = initialCompanyProfileRef.current;
+    const sessionEmail = sessionStorage.getItem("campusxcompany.email") || "";
+    const initialCompanyProfile = {
+      ...initialCompanyProfileRef.current,
+      email: sessionEmail || initialCompanyProfileRef.current.email
+    };
     if (!initialCompanyProfile.email) return;
     api.getProfile("company", initialCompanyProfile.email)
       .then((remoteProfile) => {

@@ -377,8 +377,12 @@ BEGIN
         CollegeEmail NVARCHAR(320) NOT NULL,
         CollegeName NVARCHAR(200) NOT NULL,
         StudentName NVARCHAR(150) NOT NULL,
+        StudentNumber NVARCHAR(100) NULL,
         ProgramName NVARCHAR(150) NOT NULL,
         GraduationYear SMALLINT NOT NULL,
+        CGPA DECIMAL(4,2) NULL,
+        ResumeUrl NVARCHAR(1000) NULL,
+        PlacementStatus NVARCHAR(30) NOT NULL CONSTRAINT DF_StudentPassports_PlacementStatus DEFAULT N'not_placed',
         Bio NVARCHAR(1000) NULL,
         TechnicalSkillsJson NVARCHAR(MAX) NOT NULL CONSTRAINT DF_StudentPassports_TechnicalSkills DEFAULT N'[]',
         SoftSkillsJson NVARCHAR(MAX) NOT NULL CONSTRAINT DF_StudentPassports_SoftSkills DEFAULT N'[]',
@@ -389,11 +393,37 @@ BEGIN
         UpdatedAt DATETIME2(0) NOT NULL CONSTRAINT DF_StudentPassports_UpdatedAt DEFAULT SYSUTCDATETIME(),
         CONSTRAINT UQ_StudentPassports_PublicCode UNIQUE (PublicCode),
         CONSTRAINT CK_StudentPassports_GraduationYear CHECK (GraduationYear BETWEEN 2000 AND 2100),
+        CONSTRAINT CK_StudentPassports_CGPA CHECK (CGPA IS NULL OR CGPA BETWEEN 0 AND 10),
+        CONSTRAINT CK_StudentPassports_PlacementStatus CHECK (PlacementStatus IN (N'not_placed', N'in_process', N'placed', N'higher_studies', N'not_seeking')),
         CONSTRAINT CK_StudentPassports_Json CHECK (
             ISJSON(TechnicalSkillsJson) = 1 AND ISJSON(SoftSkillsJson) = 1 AND ISJSON(ProjectsJson) = 1
         )
     );
 END;
+
+IF COL_LENGTH(N'dbo.StudentPassports', N'StudentNumber') IS NULL
+    ALTER TABLE dbo.StudentPassports ADD StudentNumber NVARCHAR(100) NULL;
+IF COL_LENGTH(N'dbo.StudentPassports', N'CGPA') IS NULL
+    ALTER TABLE dbo.StudentPassports ADD CGPA DECIMAL(4,2) NULL;
+IF COL_LENGTH(N'dbo.StudentPassports', N'ResumeUrl') IS NULL
+    ALTER TABLE dbo.StudentPassports ADD ResumeUrl NVARCHAR(1000) NULL;
+IF COL_LENGTH(N'dbo.StudentPassports', N'PlacementStatus') IS NULL
+    ALTER TABLE dbo.StudentPassports ADD PlacementStatus NVARCHAR(30) NOT NULL
+        CONSTRAINT DF_StudentPassports_PlacementStatus DEFAULT N'not_placed' WITH VALUES;
+IF NOT EXISTS (
+    SELECT 1 FROM sys.check_constraints
+    WHERE name = N'CK_StudentPassports_CGPA'
+      AND parent_object_id = OBJECT_ID(N'dbo.StudentPassports')
+)
+    ALTER TABLE dbo.StudentPassports ADD CONSTRAINT CK_StudentPassports_CGPA
+        CHECK (CGPA IS NULL OR CGPA BETWEEN 0 AND 10);
+IF NOT EXISTS (
+    SELECT 1 FROM sys.check_constraints
+    WHERE name = N'CK_StudentPassports_PlacementStatus'
+      AND parent_object_id = OBJECT_ID(N'dbo.StudentPassports')
+)
+    ALTER TABLE dbo.StudentPassports ADD CONSTRAINT CK_StudentPassports_PlacementStatus
+        CHECK (PlacementStatus IN (N'not_placed', N'in_process', N'placed', N'higher_studies', N'not_seeking'));
 
 IF OBJECT_ID(N'dbo.StudentCertificates', N'U') IS NULL
 BEGIN

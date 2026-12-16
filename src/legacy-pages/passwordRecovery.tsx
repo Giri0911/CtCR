@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Link } from "../next-router-compat";
-import { api } from "../api/client.js";
+import { api } from "../api/client";
 
 export default function PasswordRecovery() {
   const [email, setEmail] = useState("");

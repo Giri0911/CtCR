@@ -4,7 +4,7 @@ import "./App.css";
 import { useEffect, useState } from "react";
 
 import { Link } from "./next-router-compat";
-import { api } from "./api/client.js";
+import { api } from "./api/client";
 
 const featureCards = [
   {
